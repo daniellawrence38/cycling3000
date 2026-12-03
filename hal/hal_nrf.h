@@ -6,7 +6,7 @@
  * that carries ANT+.
  *
  * It is NOT receive-only any more. What it transmits is exactly the table Daniel approved in
- * docs/QUESTIONS.md Q38 (amendment of 17 November 2026): five frames, all kind 2, 16 bytes (payloads
+ * docs/QUESTIONS.md Q38 (amendment of 17 November 2026) plus the buzzer (Q51, 3 December 2026): six frames, all kind 2, 16 bytes (payloads
  * in docs/NRF-PROTOCOL.md, "The senders, exactly" and "Additional outbound commands on id 16"), each
  * pinned whole in core/tests/test_nrf_proto.c. fw/main/hal_nrf_esp.c's header has the detail.
  *   SendQuerySlaveModeCmd id 1,  24 01 ff ff 00 ff ff ff  boot handshake: every 200 ms from the first
@@ -20,7 +20,10 @@
  *                                                        5.1 s without a byte, at most 3 per boot
  *   SendPowerOffCmd       id 16, e2 02 00 00 00 00 00 00  hal_power_off(), after the files are closed:
  *                                                        every 1.5 s until power drops, at most 30
- * Nothing else is sent: no GNSS power-off, no SendCheckPowerOnReasonCmd, no buzzer, nothing to the ANT+
+ *   Buzzer                id 16, e2 01 <tone> 00 00 00 00 00  hal_nrf_buzzer(): the bell (Q51). Only once
+ *                                                        the handshake is RUNNING, never during a
+ *                                                        power-off, at most one per 300 ms
+ * Nothing else is sent: no GNSS power-off, no SendCheckPowerOnReasonCmd, nothing to the ANT+
  * side, no co-processor upgrade (a "bootloader" reply stops all transmitting), and nothing to the GNSS
  * receiver on UART0. */
 #ifndef CC700_HAL_NRF_H
@@ -62,4 +65,9 @@ int hal_nrf_gnss_on_sent(uint32_t *at_ms);
 /* Sends the GNSS hardware reset (e2 02 07 00 00 02). Returns 0, or -1 if it was not sent (power-on not
  * sent yet, a power-off in progress, or the port not at 115200). For the silence watchdog only. */
 int hal_nrf_gnss_reset(void);
+
+/* Plays one stock buzzer tone (e2 01 <tone>, tone < 0x1C) for the bell (Q51). Returns 0, or -1 if it was
+ * not sent (tone out of range, handshake not RUNNING, unit off and charging, a power-off in progress,
+ * the port not at 115200, or less than 300 ms since the last one). */
+int hal_nrf_buzzer(uint8_t tone);
 #endif

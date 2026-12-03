@@ -17,6 +17,7 @@
 #include "board_pins.h"
 #include "cc700/calib.h"
 #include "cc700/core.h"
+#include "cc700/provisional.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -45,6 +46,7 @@ static cc_link_t link_srv;
 static volatile uint16_t pending_mtu;
 static volatile int phone_state = -1; /* -1 nothing new, 0 disconnected, 1 connected */
 static uint32_t last_saved_seq;
+static uint32_t last_bell_seq;
 static uint32_t lib_seen; /* link_srv.lib_changes at the last list refresh */
 static int last_backlight_pct = -1;
 #define PWR_HOLD_HEAD_START_MS 1500u /* see the power-down edge in the main loop */
@@ -381,6 +383,13 @@ static void core_task(void *arg)
                     cc_link_event_ride_saved(&link_srv, v->saved_ride_id);
             }
             last_saved_seq = v->saved_seq;
+            if (v->bell_seq != last_bell_seq) {
+                /* The bell (QUESTIONS Q51): one stock buzzer tone per ring. The core's 1 s cooldown and
+                   hal_nrf_buzzer's 300 ms gap bound how often this can transmit. */
+                last_bell_seq = v->bell_seq;
+                if (hal_nrf_buzzer(CC_BELL_TONE) != 0)
+                    ESP_LOGW(TAG, "bell: buzzer not sent");
+            }
             apply_backlight();
             if (v->power_off_request && !power_off_sent) {
                 /* hal_power_off blanks the backlight behind apply_backlight's back, so the next

@@ -102,6 +102,7 @@ typedef struct {
     int ride_count;
     uint32_t saved_seq;               /* increments each time a ride is saved (EVENT_RIDE_SAVED) */
     uint32_t saved_ride_id;
+    uint32_t bell_seq;                /* increments on each bell ring (QUESTIONS Q51); the host plays it */
     /* Heart rate over the last 5 min of this ride, one entry a second while recording or paused,
        reset at START (hrhist.h). The heart-rate graph draws it; read it with cc_hrhist_at. */
     cc_hrhist_t hr_hist;
@@ -127,6 +128,9 @@ int cc_cmd_start(uint32_t now_ms);
 void cc_cmd_pause_menu_select(uint32_t now_ms, int row);  /* touch on a pause menu row */
 void cc_cmd_confirm_select(uint32_t now_ms, int button);  /* touch on a Confirm button */
 void cc_cmd_summary_done(void);
+/* A completed tap on a ride page while recording (ui_app tap_xy). Returns 1 if it was the second tap
+ * of a double tap and rang the bell (QUESTIONS Q51); the UI should then undo the first tap's effect. */
+int cc_cmd_bell_tap(uint32_t now_ms, int16_t x, int16_t y);
 int cc_cmd_set_ftp(uint16_t ftp);                         /* stopped only; 0 on success */
 /* Max HR for the heart-rate zones (QUESTIONS Q47): CC_MAXHR_OFF or CC_MAXHR_MIN_BPM..CC_MAXHR_MAX_BPM.
  * Stopped only; 0 on success, -1 while a ride is active, -2 out of range. Unit only: the link

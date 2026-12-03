@@ -54,6 +54,12 @@ int fw_nrf_build_power_on(uint8_t out[FW_NRF_CMD_FRAME_LEN]);
  * payload e2 02 07 00 00 <mode> 00 00, where mode is FW_NRF_GNSS_OFF/ON/RESET). */
 int fw_nrf_build_gnss_power(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t mode);
 
+/* Builds the 16-byte buzzer frame (0x420510f4 and three more senders: kind 2, id 16, payload
+ * e2 01 <tone> 00 00 00 00 00, tone < FW_NRF_BUZZER_TONES; docs/NRF-PROTOCOL.md). Approved for the
+ * bell in QUESTIONS Q51. Returns 16, or -1 for a tone out of range. */
+#define FW_NRF_BUZZER_TONES 0x1C
+int fw_nrf_build_buzzer(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t tone);
+
 /* Builds the 16-byte SendQuerySlaveModeCmd frame (0x42055ca8: kind 2, id 1, payload
  * 24 01 ff ff 00 ff ff ff, the constant at 0x3c375e70; docs/NRF-PROTOCOL.md, "The senders, exactly"). */
 int fw_nrf_build_query_slave_mode(uint8_t out[FW_NRF_CMD_FRAME_LEN]);
