@@ -665,6 +665,47 @@ Default used: as built, above.
 Why it matters: new phone features, two new outside services and a wider location permission.
 Answer:
 
+### Q49 · smart trainer (Daniel's request) · open
+Question: On 3 December 2026 Daniel asked to integrate his JetBlack Volt (V1) trainer, with virtual
+shifting. Trainers, ERG and virtual shifting are outside spec 0.5; his request authorises them. Brief 4
+says "do not put BLE central logic in core". `core/src/trainer.c` (the FTMS control-point sequencer) is
+in core anyway: like `link.c` it is protocol state only, makes no radio calls, and is host-testable. The
+sensor manager in `fw/` would still own scanning, connecting, discovery and GATT calls.
+Options: core (as built); `fw/`.
+Default used: core. Nothing in `fw/` calls it yet.
+Why it matters: a deviation from brief 4's split. Design and bench plan in `docs/TRAINER.md`.
+Answer:
+
+### Q50 · trainer page buttons · open
+Question: On a Trainer page in SIM mode: bottom-left short = easier gear, bottom-right short = harder;
+in ERG the same presses are −5 / +5 W. Holds keep their riding meanings (previous page, pause). Laps
+move to the pause menu while that page shows. This changes spec 4's riding table.
+Options: as proposed; a Zwift Click as the shifter instead (one more BLE link); shifting by touch.
+Default used: none built. The gearbox API (`cc_vshift_up/down`, `cc_vshift_erg_up/down`) is ready; no
+page, board or button mapping exists yet.
+Answer:
+
+### Q51 · bell, and the nRF buzzer · open
+Question: Daniel asked for a bell, for example a double tap on the screen. Built in core
+(`core/src/bell.c`): the power button's short press while riding (ignored today, spec 4) rings it, and a
+double tap (two taps under 250 ms each, within 350 ms and 30 px, not within 1 s of a scroll) rings it;
+both share a 1 s cooldown and either can be switched off. The sound needs the stock buzzer frame
+(`docs/NRF-PROTOCOL.md`: id 16, `e2 01 <tone> 00 00 00 00 00`, tone < `0x1C`), which is **not** on the
+transmit list approved in Q38. Nothing sends it.
+Options: approve adding the buzzer frame (one tone code per strike, rate-limited by the cooldown) to the
+Q38 list; phone plays `tools/bell/bell.wav` instead; no sound.
+Default used: no sound. `hal/hal_sound.h` is a header only.
+Why it matters: a new transmit to the nRF. Keep a mechanical bell fitted either way (WA requires an
+effective warning device).
+Answer:
+
+### Q52 · virtual shifting defaults · open
+Question: `cc_vshift_init` uses placeholders: rider + bike 80 kg, trainer-assumed mass 80 kg, grade
+limits −10 % to +16 %, real gear 50×17, gain 1.0. The trainer mass and grade limits come from the bench
+`sim` step (`tools/trainer_bench/volt_bench.py`), which has only run against its mock.
+Default used: the placeholders. Update after Daniel's bench run.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

@@ -1166,3 +1166,31 @@ Daniel's ORS key.
 
 **Verified.** `BRouterTest` uses a fixture in the format of a real brouter.de response (4 tests). All
 JVM tests pass and the APK builds. The map has not been looked at on a screen yet.
+
+## Smart trainer (FTMS), virtual shifting and bell (Daniel's request) · 3 December 2026
+
+Daniel asked to integrate his JetBlack Volt V1, add virtual shifting, and add a bell. The V1 has no
+native virtual shifting (JetBlack's Zwift-shifting firmware is V2 only), so shifting is emulated over
+standard FTMS simulation mode. Design, maths and the bench plan: `docs/TRAINER.md`. Questions Q49 to Q52.
+
+**What exists.**
+- `core/src/ftms.c`: FTMS codec (control point encoders, Indoor Bike Data parser with split-record
+  merge, features, ranges, responses, status).
+- `core/src/trainer.c`: control sequencer (Request Control then Start, one write in flight, target
+  coalescing, SIM rate limit with an urgent bypass for shifts, timeout and retry, re-request on Control
+  Lost, Reset or "not permitted", ERG keep-alive, power clamp).
+- `core/src/vshift.c`: 24-gear virtual gearbox, grade scaling with the trainer's own assumed mass,
+  gain, trim, saturation flags, ERG offset.
+- `core/src/bell.c`: power-button and double-tap triggers, shared cooldown, scroll suppression, tone
+  pattern. `hal/hal_sound.h`: header only.
+- `tools/trainer_bench/volt_bench.py`: laptop BLE bench for the Volt (scan, info, data, control, erg,
+  sim, shift), with a mock trainer. `tools/bell/`: bell sounds.
+
+**Verified.** `test_ftms`, `test_trainer`, `test_vshift_bell` pass plain and under ASan+UBSan;
+`tools/tests/test_trainer_bench.py` checks the bench codec and that the sweep analysis recovers a mock
+trainer's mass, ceiling and negative-grade floor. The C gearbox matches the Python port on six vectors.
+
+**Not verified.** Nothing here has touched a trainer. The BLE path of the bench tool has never run. FTMS
+byte layouts are not yet checked against the SIG PDF. Nothing in `fw/` or `ui/` uses these modules; no
+sound is played (Q51).
+
