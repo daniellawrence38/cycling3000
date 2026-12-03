@@ -26,6 +26,7 @@ typedef struct {
     uint16_t max_move_px;        /* drift within a tap, and between taps. 30 */
     uint16_t cooldown_ms;        /* after a ring. 1000 */
     uint16_t suppress_ms;        /* after a scroll or swipe. 1000 */
+    uint16_t tap_window_ms;      /* cc_bell_on_tap: release to release. 450 */
 } cc_bell_cfg_t;
 
 typedef struct {
@@ -34,6 +35,9 @@ typedef struct {
     uint32_t down_ms, first_up_ms;
     int16_t  down_x, down_y, first_x, first_y;
     bool     moved;
+    bool     tap_armed;          /* cc_bell_on_tap: one tap seen */
+    uint32_t tap_ms;
+    int16_t  tap_x, tap_y;
     uint32_t cooldown_until, suppress_until;
     uint32_t rings;
 } cc_bell_t;
@@ -50,6 +54,10 @@ void cc_bell_init(cc_bell_t *b, const cc_bell_cfg_t *cfg);
 /* Return true when the bell should ring now. */
 bool cc_bell_on_power_short(cc_bell_t *b, uint32_t now_ms);
 bool cc_bell_on_touch(cc_bell_t *b, uint32_t now_ms, int16_t x, int16_t y, bool down);
+
+/* For a UI that already turns presses into taps (ui_app's tap_xy): call once per completed tap,
+ * at its release. Rings on the second tap within tap_window_ms and max_move_px of the first. */
+bool cc_bell_on_tap(cc_bell_t *b, uint32_t now_ms, int16_t x, int16_t y);
 
 /* Tell the detector a gesture other than a tap happened (scroll, swipe). */
 void cc_bell_suppress(cc_bell_t *b, uint32_t now_ms);

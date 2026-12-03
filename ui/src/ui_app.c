@@ -40,6 +40,7 @@ typedef struct {
     int16_t touch_x0, touch_y0, touch_last_y;
     int16_t tap_x, tap_y;
     int hr_graph;         /* the heart-rate graph is open over the ride pages (recording only) */
+    int hr_graph_before_tap; /* hr_graph before the last ride-page tap, restored by a double tap */
     lv_obj_t *scr;
     lv_group_t *grp;
 } ui_app_t;
@@ -717,9 +718,16 @@ static void tap_xy(int16_t x, int16_t y)
     if (U.blank) { U.blank = 0; return; }
     const cc_view_t *v = cc_view();
     if (v->state == CC_RS_RECORDING) {
-        /* Touch while riding has one job besides none (spec 4, extended at Daniel's request): a tap on
-           the HEART RATE field of Main opens the heart-rate graph, and a tap anywhere on the graph
-           closes it. Swipes still do nothing (ui_app_touch). */
+        /* Touch while riding has two jobs (spec 4, extended at Daniel's request): a tap on the HEART
+           RATE field of Main opens the heart-rate graph, and a tap anywhere on the graph closes it;
+           a double tap anywhere rings the bell (QUESTIONS Q51). The second tap of a double tap puts the
+           graph back as it was before the first, so ringing on the HR field does not leave it toggled.
+           Swipes still do nothing (ui_app_touch). */
+        if (cc_cmd_bell_tap(U.now, x, y)) {
+            U.hr_graph = U.hr_graph_before_tap;
+            return;
+        }
+        U.hr_graph_before_tap = U.hr_graph;
         if (U.hr_graph) U.hr_graph = 0;
         else if (ui_app_visible() == SCR_MAIN && ui_hr_field_hit(x, y)) U.hr_graph = 1;
         return;

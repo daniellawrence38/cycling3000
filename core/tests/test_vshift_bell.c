@@ -133,6 +133,21 @@ static void test_bell_cooldown_and_button(void)
     TEST_ASSERT_FALSE(tap(1200, 100, 100, 50));
 }
 
+static void test_bell_on_tap(void)
+{
+    cc_bell_init(&B, NULL);
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 1000, 100, 100));
+    TEST_ASSERT_TRUE(cc_bell_on_tap(&B, 1400, 110, 95));    /* within 450 ms, 30 px */
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 3000, 100, 100));  /* arms again */
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 3500, 100, 100));  /* too slow: re-arms from here */
+    TEST_ASSERT_TRUE(cc_bell_on_tap(&B, 3800, 100, 100));
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 6000, 10, 10));
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 6200, 200, 300));  /* far: re-arms */
+    cc_bell_suppress(&B, 7000);
+    TEST_ASSERT_FALSE(cc_bell_on_tap(&B, 8100, 50, 50));
+    TEST_ASSERT_TRUE(cc_bell_on_tap(&B, 8300, 50, 50));
+}
+
 static void test_bell_pattern(void)
 {
     const cc_tone_seg_t *s;
@@ -151,6 +166,7 @@ int main(void)
     RUN_TEST(test_bell_double_tap);
     RUN_TEST(test_bell_rejects);
     RUN_TEST(test_bell_cooldown_and_button);
+    RUN_TEST(test_bell_on_tap);
     RUN_TEST(test_bell_pattern);
     return UNITY_END();
 }

@@ -1194,3 +1194,16 @@ trainer's mass, ceiling and negative-grade floor. The C gearbox matches the Pyth
 byte layouts are not yet checked against the SIG PDF. Nothing in `fw/` or `ui/` uses these modules; no
 sound is played (Q51).
 
+## Bell on the stock buzzer (Q51 approved) · 3 December 2026
+
+Daniel approved the nRF buzzer frame for the bell. The power button's short press while recording, or a
+double tap on a ride page, now rings it: core counts rings in `bell_seq`, `fw/main/main.c` sends one
+buzzer frame (`hal_nrf_buzzer`, tone `CC_BELL_TONE`) per ring. Details and guards in Q51.
+
+**Verified.** Buzzer frames pinned byte for byte (`test_nrf_proto`); `test_ride` `test_bell` (rings only
+while recording, cooldown, no lap, no page change, no power-off request); `test_vshift_bell` covers the
+tap-level detector. Host tests 26/26 with the UI built; layout lint clean.
+
+**Not verified.** Firmware not compiled here (no ESP-IDF): run `make fw-check` or `make fw-build`. Never
+run on the unit. The tone code is a guess.
+

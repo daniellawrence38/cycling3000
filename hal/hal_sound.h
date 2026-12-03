@@ -1,8 +1,8 @@
 /* hal_sound.h - play a tone sequence. Backends live in fw/ and the simulator:
  *   nrf_beeper  internal buzzer: nRF id 16, payload e2 01 <tone> 00 00 00 00 00, tone < 0x1C
  *               (docs/NRF-PROTOCOL.md). Fixed stock tones, not frequencies: the segment list is
- *               reduced to one tone code per strike. NOT on the approved transmit list (Q38);
- *               not sent until Daniel approves it (Q51).
+ *               reduced to one tone code per strike. Approved (Q51) and used directly
+ *               via hal_nrf_buzzer(); this header is for the other backends.
  *   ledc_piezo  external piezo on a spare GPIO (no spare GPIO identified)
  *   ble_pod     custom BLE bell peripheral (one write)
  *   phone       relay to the Android app, which plays tools/bell/bell.wav

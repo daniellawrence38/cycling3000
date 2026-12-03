@@ -60,7 +60,7 @@
  *
  * WHAT IT TRANSMITS. This started as a receive-only listener. What it may send is the owner's decision
  * in docs/QUESTIONS.md Q38, amendment of 17 November 2026, and it sends exactly that table and nothing
- * else: four frames, all kind 2, 16 bytes, built by nrf_proto.c and pinned byte for byte, CRC included,
+ * else (plus the buzzer, Q51 of 3 December 2026): six frames, all kind 2, 16 bytes, built by nrf_proto.c and pinned byte for byte, CRC included,
  * in core/tests/test_nrf_proto.c. Every one goes through nrf_tx(), which sends only at 115200 (the
  * only rate the nRF has ever been heard at) and never once a power-off has begun:
  *
@@ -77,9 +77,12 @@
  *     at most 3 per boot, and only after the GNSS power-on has been sent.
  *   SendPowerOffCmd (id 16, e2 02 00 00 00 00 00 00): hal_power_off() only, after the caller has
  *     closed the open files, every 1.5 s until the power drops, at most 30 times.
+ *   Buzzer (id 16, e2 01 <tone> 00 00 00 00 00, tone < 0x1C): hal_nrf_buzzer(), the bell (Q51), when
+ *     the core's bell_seq changes. Only in RUNNING with the unit really on, never during a power-off,
+ *     at most one per 300 ms.
  *
  * Not sent, though nrf_proto.c can build it: GNSS power-off (the vendor sends none on the power-off
- * path, and Q38 does not approve it). Never sent: SendCheckPowerOnReasonCmd, the buzzer, anything to
+ * path, and Q38 does not approve it). Never sent: SendCheckPowerOnReasonCmd, anything to
  * the ANT+ side, anything on UART0 to the GNSS receiver ($PAIR is not approved).
  *
  * This runs in its own low-priority task on core 0. The core task owns the core, the link and LVGL
@@ -264,16 +267,19 @@ static volatile uint16_t seen_ver_major, seen_ver_minor, seen_ver_patch;
 static volatile int seen_ver;
 
 static const char *const FRAME_NAME[] = {"none", "SendQuerySlaveModeCmd", "SendPowerOnCmd", "GNSS power-on",
-                                         "GNSS reset", "SendPowerOffCmd"};
+                                         "GNSS reset", "SendPowerOffCmd", "buzzer"};
 #define TX_GNSS_RESET 4
 #define TX_POWER_OFF 5
+#define TX_BUZZER 6
+#define BUZZER_MIN_GAP_MS 300u
 
 /* Builds and sends one approved frame. Returns 0 if the whole frame was queued, -1 if not sent. */
-static int nrf_tx(int what)
+static int nrf_tx(int what, uint8_t arg)
 {
     uint8_t frame[FW_NRF_CMD_FRAME_LEN];
     int n;
     switch (what) {
+    case TX_BUZZER: n = fw_nrf_build_buzzer(frame, arg); break;
     case FW_NRF_HS_TX_QUERY: n = fw_nrf_build_query_slave_mode(frame); break;
     case FW_NRF_HS_TX_POWER_ON: n = fw_nrf_build_power_on(frame); break;
     case FW_NRF_HS_TX_GNSS_ON: n = fw_nrf_build_gnss_power(frame, FW_NRF_GNSS_ON); break;
@@ -326,7 +332,7 @@ static void hs_run(const fw_nrf_frame_t *f)
         return;
     if ((tx == FW_NRF_HS_TX_QUERY && hs.queries == 1) || (tx == FW_NRF_HS_TX_POWER_ON && hs.power_ons == 1))
         ESP_LOGW(TAG, "handshake: sending %s (first; repeated until answered, bounded)", FRAME_NAME[tx]);
-    if (nrf_tx(tx) == 0 && tx == FW_NRF_HS_TX_GNSS_ON) {
+    if (nrf_tx(tx, 0) == 0 && tx == FW_NRF_HS_TX_GNSS_ON) {
         gnss_on_ms = now;
         gnss_on_sent = 1;
         ESP_LOGW(TAG, "GNSS power-on sent (once this boot)");
@@ -354,7 +360,26 @@ int hal_nrf_gnss_reset(void)
        the rail known to be on means nothing. */
     if (!gnss_on_sent)
         return -1;
-    return nrf_tx(TX_GNSS_RESET);
+    return nrf_tx(TX_GNSS_RESET, 0);
+}
+
+int hal_nrf_buzzer(uint8_t tone)
+{
+    /* The bell (Q51). Only after the handshake reached RUNNING with the unit really on: the nRF is in its
+       application and the rider switched it on. Rate-limited here as well as by the core's cooldown. */
+    static uint32_t last_ms;
+    static int sent_once;
+    uint32_t now = hal_clock_monotonic_ms();
+    if (tone >= FW_NRF_BUZZER_TONES || hs.state != FW_NRF_HS_RUNNING || hal_nrf_charge_only() || power_off_active)
+        return -1;
+    if (sent_once && now - last_ms < BUZZER_MIN_GAP_MS)
+        return -1;
+    int rc = nrf_tx(TX_BUZZER, tone);
+    if (rc == 0) {
+        last_ms = now;
+        sent_once = 1;
+    }
+    return rc;
 }
 
 int hal_power_battery_pct(void)
@@ -453,7 +478,7 @@ int hal_power_off(void)
     for (;;) {
         uint32_t now = hal_clock_monotonic_ms();
         if (sends < FW_NRF_POWER_OFF_MAX_SENDS && (int32_t)(now - next) >= 0) {
-            if (nrf_tx(TX_POWER_OFF) != 0) {
+            if (nrf_tx(TX_POWER_OFF, 0) != 0) {
                 if (sends == 0) {
                     ESP_LOGE(TAG, "power-off: SendPowerOffCmd was not queued in full; the unit stays on");
                     return power_off_abandon(HAL_POWER_OFF_NOT_SENT);

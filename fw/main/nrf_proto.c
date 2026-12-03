@@ -61,6 +61,16 @@ int fw_nrf_build_gnss_power(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t mode)
                               FW_NRF_CMD_FRAME_LEN);
 }
 
+int fw_nrf_build_buzzer(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t tone)
+{
+    /* 0x420510f4 / 0x42051138 / 0x4205117c / 0x420559fc: kind 2, id 16, e2 01 <tone>, tone < 0x1C. */
+    if (tone >= FW_NRF_BUZZER_TONES)
+        return -1;
+    const uint8_t payload[8] = {0xE2, 0x01, tone, 0x00, 0x00, 0x00, 0x00, 0x00};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_NRF_ID_SENSOR, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
 int fw_nrf_build_query_slave_mode(uint8_t out[FW_NRF_CMD_FRAME_LEN])
 {
     /* SendQuerySlaveModeCmd at 0x42055ca8: builder called with (2, 1, ...), payload at 0x3c375e70. */

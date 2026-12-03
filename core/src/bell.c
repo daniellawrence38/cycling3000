@@ -14,6 +14,7 @@ void cc_bell_default_cfg(cc_bell_cfg_t *c)
     c->max_move_px = 30;
     c->cooldown_ms = 1000;
     c->suppress_ms = 1000;
+    c->tap_window_ms = 450;
 }
 
 void cc_bell_init(cc_bell_t *b, const cc_bell_cfg_t *cfg)
@@ -39,6 +40,7 @@ void cc_bell_suppress(cc_bell_t *b, uint32_t now)
 {
     b->suppress_until = now + b->cfg.suppress_ms;
     b->phase = 0;
+    b->tap_armed = false;
 }
 
 static bool near(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t r)
@@ -81,6 +83,21 @@ bool cc_bell_on_touch(cc_bell_t *b, uint32_t now, int16_t x, int16_t y, bool dow
     }
     b->phase = 0;
     return ring(b, now);
+}
+
+bool cc_bell_on_tap(cc_bell_t *b, uint32_t now, int16_t x, int16_t y)
+{
+    if (!b->cfg.touch_enabled) return false;
+    if (!reached(now, b->suppress_until)) { b->tap_armed = false; return false; }
+    if (b->tap_armed && (now - b->tap_ms) <= b->cfg.tap_window_ms &&
+        near(b->tap_x, b->tap_y, x, y, b->cfg.max_move_px)) {
+        b->tap_armed = false;
+        return ring(b, now);
+    }
+    b->tap_armed = true;
+    b->tap_ms = now;
+    b->tap_x = x; b->tap_y = y;
+    return false;
 }
 
 static const cc_tone_seg_t PATTERN[] = {

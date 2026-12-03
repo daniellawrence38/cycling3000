@@ -520,10 +520,43 @@ static void test_power_off_cancel(void)
     TEST_ASSERT_TRUE(V()->power_off_request);
 }
 
+/* The bell (QUESTIONS Q51): power short press and a double tap ring it while recording, and only then.
+ * Neither changes the ride state, the page or the lap count. */
+static void test_bell(void)
+{
+    uint32_t b0 = V()->bell_seq;
+    short_press(CC_BTN_PWR);                          /* stopped: no bell */
+    TEST_ASSERT_EQUAL_UINT32(b0, V()->bell_seq);
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_bell_tap(now, 100, 100));
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_bell_tap(now + 200, 100, 100));
+
+    apply(EV_START);
+    TEST_ASSERT_EQUAL_INT(CC_RS_RECORDING, V()->state);
+    drain_gestures();
+    short_press(CC_BTN_PWR);
+    TEST_ASSERT_EQUAL_UINT32(b0 + 1, V()->bell_seq);
+    TEST_ASSERT_EQUAL_INT(CC_RS_RECORDING, V()->state);
+    TEST_ASSERT_FALSE(V()->power_off_request);
+    TEST_ASSERT_EQUAL_INT(0, drain_gestures());         /* no page change */
+    short_press(CC_BTN_PWR);                            /* within the 1 s cooldown */
+    TEST_ASSERT_EQUAL_UINT32(b0 + 1, V()->bell_seq);
+    tick_to(now + 1500);
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_bell_tap(now, 120, 160));
+    TEST_ASSERT_EQUAL_INT(1, cc_cmd_bell_tap(now + 250, 125, 158));
+    TEST_ASSERT_EQUAL_UINT32(b0 + 2, V()->bell_seq);
+
+    apply(EV_RH);                                       /* pause */
+    TEST_ASSERT_EQUAL_INT(CC_RS_PAUSED, V()->state);
+    tick_to(now + 1500);
+    short_press(CC_BTN_PWR);                            /* paused: no bell */
+    TEST_ASSERT_EQUAL_UINT32(b0 + 2, V()->bell_seq);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_power_off_cancel);
+    RUN_TEST(test_bell);
     RUN_TEST(test_power_off_closes_files);
     RUN_TEST(test_page_ring);
     RUN_TEST(test_state_table);

@@ -442,6 +442,22 @@ static void test_build_frame_and_power_off(void)
     }
     TEST_ASSERT_EQUAL(-1, fw_nrf_build_gnss_power(pon, 3));
 
+    /* Buzzer (0x420510f4 and others; QUESTIONS Q51). Expected bytes computed independently of
+       fw_nrf_build_frame: CRC-16/XMODEM over the 14 header and payload bytes, little-endian. */
+    static const uint8_t BUZZ[3][16] = {
+        {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe2, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7a, 0xc2},
+        {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe2, 0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3b, 0x0a},
+        {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe2, 0x01, 0x1b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5c, 0x1b},
+    };
+    static const uint8_t BUZZ_TONE[3] = {0x00, 0x07, 0x1b};
+    for (int i = 0; i < 3; i++) {
+        uint8_t bz[FW_NRF_CMD_FRAME_LEN];
+        TEST_ASSERT_EQUAL(16, fw_nrf_build_buzzer(bz, BUZZ_TONE[i]));
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(BUZZ[i], bz, 16);
+        TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(bz, sizeof bz, &f));
+    }
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_buzzer(pon, FW_NRF_BUZZER_TONES));
+
     /* Power-on event from capture 2 (e2 02 00 00 ff 05 00 ff on id 16). */
     const uint8_t p_on_ev[8] = {0xe2, 0x02, 0x00, 0x00, 0xff, 0x05, 0x00, 0xff};
     fw_nrf_frame_t fev = {.kind = 4, .id = 16, .payload = p_on_ev, .plen = 8};

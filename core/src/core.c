@@ -2,6 +2,7 @@
  * the per-second pipeline and the view snapshot. */
 #include "cc700/core.h"
 #include "cc700/calib.h"
+#include "cc700/bell.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -62,6 +63,8 @@ typedef struct {
     cc_ride_meta_t summary;
     uint32_t saved_seq;
     int power_off;
+    cc_bell_t bell;               /* QUESTIONS Q51 */
+    uint32_t bell_seq;
     /* buttons */
     struct { int down; uint32_t down_ms; int fired; } btn[CC_BTN_N];
     cc_gesture_t gq[8];
@@ -218,6 +221,7 @@ int cc_init(hal_fs_t *fs, uint32_t now_ms)
     cc_alt_init(&S.alt);
     cc_alerts_init(&S.al);
     cc_nav_init(&S.nav);
+    cc_bell_init(&S.bell, NULL);
     S.battery = -1;
     cc_settings_load(fs, &S.set, &S.slots);
     cc_profile_load(fs, &S.prof, &S.prof_slots);
@@ -483,6 +487,15 @@ static void power_off(uint32_t now_ms)
 
 void cc_power_off_cancel(void) { S.power_off = 0; }
 
+int cc_cmd_bell_tap(uint32_t now_ms, int16_t x, int16_t y)
+{
+    if (S.state != CC_RS_RECORDING || !cc_bell_on_tap(&S.bell, now_ms, x, y))
+        return 0;
+    S.bell_seq++;
+    S.v.bell_seq = S.bell_seq; /* visible before the next tick */
+    return 1;
+}
+
 static void pause_menu_activate(uint32_t now_ms, int row)
 {
     switch (row) {
@@ -609,7 +622,11 @@ static void gesture(uint32_t now_ms, cc_btn_t b, int hold)
     }
     switch (S.state) {
     case CC_RS_RECORDING:
-        if (b == CC_BTN_R)
+        /* Power short press while riding rings the bell (QUESTIONS Q51; spec 4 had it ignored). */
+        if (b == CC_BTN_PWR) {
+            if (cc_bell_on_power_short(&S.bell, now_ms))
+                S.bell_seq++;
+        } else if (b == CC_BTN_R)
             hold ? do_pause(now_ms, 0) : do_lap(now_ms, CC_FIT_LAP_MANUAL);
         else if (b == CC_BTN_L)
             push_gesture(b, hold); /* page change, UI */
@@ -976,6 +993,7 @@ static void fill_view(uint32_t now_ms)
     v->ride_id = S.ride_id;
     v->saved_seq = S.saved_seq;
     v->saved_ride_id = S.summary.ride_id;
+    v->bell_seq = S.bell_seq;
     v->hr_hist = S.hrh;
 }
 

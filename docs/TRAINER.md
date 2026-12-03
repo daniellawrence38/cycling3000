@@ -55,7 +55,7 @@ The primary trigger is the power button's short press while riding (currently ig
 
 Sound backends, in order of preference:
 
-1. **Internal buzzer via the nRF link.** Already decoded from the stock firmware (`docs/NRF-PROTOCOL.md`, "Additional outbound commands on id 16"): kind 2, id 16, payload `e2 01 <tone> 00 00 00 00 00`, tone below `0x1C` (`0x18`/`0x19` are key clicks). It plays fixed stock tones, so the bell becomes one or two tone codes, not the frequency pattern. It is not on the transmit list approved in Q38, so nothing sends it until Daniel approves (Q51). Which tone code sounds most like a bell, and how loud it is at 1 m, are to be found by ear.
+1. **Internal buzzer via the nRF link.** Already decoded from the stock firmware (`docs/NRF-PROTOCOL.md`, "Additional outbound commands on id 16"): kind 2, id 16, payload `e2 01 <tone> 00 00 00 00 00`, tone below `0x1C` (`0x18`/`0x19` are key clicks). It plays fixed stock tones, so the bell becomes one or two tone codes, not the frequency pattern. Approved by Daniel on 3 December 2026 (Q51) and wired: power short press while recording, or a double tap on a ride page, sends one tone (`CC_BELL_TONE`, provisional 0x01). Which code sounds most like a bell, and how loud it is at 1 m, are to be found by ear.
 2. **Phone relay.** The Android app plays `bell.wav` when the unit sends a bell event. No hardware needed.
 3. **External BLE bell pod.** ESP32-C3 plus a sealed piezo or a MAX98357A and a small speaker.
 

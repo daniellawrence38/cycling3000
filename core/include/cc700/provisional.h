@@ -23,6 +23,12 @@
 #define CC_MAXHR_MAX_BPM       230
 #define CC_MAXHR_START_BPM     180
 
+/* Bell (Daniel's request, 3 December 2026; QUESTIONS Q51). The stock buzzer tone the bell plays:
+ * nRF id 16, e2 01 <tone>, tone < 0x1C (docs/NRF-PROTOCOL.md). Which code sounds most like a bell is
+ * not known: 0x18 / 0x19 are the stock key clicks and 0x07 the stock power-off tone, so 0x01 is a
+ * first guess to be tried by ear. */
+#define CC_BELL_TONE           0x01
+
 /* Sensors (brief 5.1, spec 10.7) */
 #define CC_POWER_STALE_MS      2000 /* an empty second reuses the previous bin if the last sample is this recent */
 #define CC_POWER_LOST_MS       3000
