@@ -49,3 +49,6 @@ fw/probe/sdkconfig
 
 # Serial captures land in the working directory by default; keep them out of the root.
 /nrf-capture*.txt
+
+# Phone test output (tools/android/phone_test.ps1)
+/test-runs/

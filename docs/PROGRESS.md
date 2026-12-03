@@ -1166,3 +1166,18 @@ Daniel's ORS key.
 
 **Verified.** `BRouterTest` uses a fixture in the format of a real brouter.de response (4 tests). All
 JVM tests pass and the APK builds. The map has not been looked at on a screen yet.
+
+### Phone check · 3 December 2026
+
+- After the merges (PR #1 route planner, PR #2 README) the local branch was brought level with GitHub at `51aba34`.
+- `:core` and `:sync` tests pass, and `:app:assembleDebug` builds with JDK 17 from `D:\cc700-toolchain\jdk17`.
+- `:testing`'s `SimunitProtocolTest` (7 tests) cannot run on Windows: `build/host/simunit/simunit` is a
+  Linux binary. This is an environment limit, not caused by the merge.
+- **Daniel installed the app on his phone, tested the route planner and reports that it works as intended.**
+- **BRouter against OpenRouteService:** Daniel compared them on the phone, and BRouter gives the better
+  routes. BRouter stays the default router, and OpenRouteService stays an option under Settings, Router.
+- **Ask AI** and **sending a planned loop to the unit, followed on the Nav screen,** both work as they
+  should (Daniel). This also covers "routes over the link untested".
+- `tools/android/phone_test.ps1` was added for repeat phone runs. It builds and installs the APK, records
+  the app's log, takes screenshots, and pulls and checks the GPX files. It uses adb against the phone
+  only, never the unit, and writes to `test-runs/` (gitignored).
