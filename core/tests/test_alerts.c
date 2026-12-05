@@ -240,8 +240,11 @@ static void test_core_workout_banners(void)
     cc_set_utc(now, 1793000000u);
     now = (now / 1000u + 1) * 1000u - 50;
     cc_tick(now);
-    TEST_ASSERT_EQUAL_INT(3, cc_view()->ring_n); /* Main, Workout, Climb */
+    TEST_ASSERT_EQUAL_INT(4, cc_view()->ring_n); /* Main, Workout, Plan, Climb */
     TEST_ASSERT_EQUAL_INT(CC_PAGE_WORKOUT, cc_view()->ring[1]);
+    TEST_ASSERT_EQUAL_INT(CC_PAGE_PLAN, cc_view()->ring[2]);
+    TEST_ASSERT_NOT_NULL(cc_view()->wo_plan);
+    TEST_ASSERT_EQUAL_INT(cc_view()->workout_steps, cc_view()->wo_plan->nsteps);
     cc_cmd_start(now);
     tick_s(55, 1, 1); /* timer 55: 5 s left of the 60 s Spin up */
     TEST_ASSERT_EQUAL_INT(CC_AL_NEXTSTEP, cc_view()->banner.id);

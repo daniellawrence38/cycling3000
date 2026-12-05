@@ -10,6 +10,7 @@
 #include "cc700/altitude.h"
 #include "cc700/fit.h"
 #include "cc700/hrhist.h"
+#include "cc700/mhist.h"
 #include "cc700/link.h"
 #include "cc700/nav.h"
 #include "cc700/sensors.h"
@@ -41,7 +42,10 @@ typedef struct {
     int hold;
 } cc_gesture_t;
 
-typedef enum { CC_PAGE_MAIN, CC_PAGE_WORKOUT, CC_PAGE_CLIMB, CC_PAGE_NAV } cc_page_t;
+/* CC_PAGE_PLAN: where you are in the workout (Daniel's test ride, 5 December 2026; QUESTIONS Q53). It
+   follows Workout in the ring and is there only when a workout is loaded. */
+typedef enum { CC_PAGE_MAIN, CC_PAGE_WORKOUT, CC_PAGE_CLIMB, CC_PAGE_NAV, CC_PAGE_PLAN } cc_page_t;
+#define CC_RING_MAX 5
 typedef enum { CC_SENS_OFF, CC_SENS_SEARCHING, CC_SENS_OK, CC_SENS_LOST } cc_sens_state_t;
 enum { CC_PM_RESUME, CC_PM_FINISH, CC_PM_DISCARD, CC_PM_N };
 enum { CC_CF_KEEP, CC_CF_DISCARD, CC_CF_N };
@@ -81,12 +85,14 @@ typedef struct {
     char workout_name[CC_WO_MAX_NAME + 1];
     uint32_t workout_secs; int workout_steps;
     cc_wo_view_t wo;
+    const cc_workout_t *wo_plan;      /* the loaded workout's steps for the Plan page; NULL if none.
+                                         Points into the core: read on the core's task only */
     int route_loaded;
     char route_name[CC_RT_MAX_NAME + 1];
     uint32_t route_dist_m; uint16_t route_ascent_m; uint8_t route_climbs;
     cc_nav_view_t nav;
     /* page ring */
-    cc_page_t ring[4];
+    cc_page_t ring[CC_RING_MAX];
     int ring_n;
     /* overlays */
     cc_banner_t banner;               /* id CC_AL_NONE: none */
@@ -106,6 +112,9 @@ typedef struct {
     /* Heart rate over the last 5 min of this ride, one entry a second while recording or paused,
        reset at START (hrhist.h). The heart-rate graph draws it; read it with cc_hrhist_at. */
     cc_hrhist_t hr_hist;
+    /* The last 5 minutes of power, cadence and speed for the metric graphs, indexed by cc_mh_chan_t
+       (QUESTIONS Q54; mhist.h). Same rules as hr_hist. */
+    cc_mhist_t m_hist[CC_MH_COUNT];
 } cc_view_t;
 
 int cc_init(hal_fs_t *fs, uint32_t now_ms);

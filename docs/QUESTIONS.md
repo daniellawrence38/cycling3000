@@ -720,6 +720,47 @@ limits −10 % to +16 %, real gear 50×17, gain 1.0. The trainer mass and grade 
 Default used: the placeholders. Update after Daniel's bench run.
 Answer:
 
+### Q53 · workout position page (Daniel's test ride) · open
+Question: After his test ride on 5 December 2026 Daniel asked for "a screen when riding that shows where you
+are in the workout". Built as a fifth ride page, Plan (`ui/src/screens_plan.c`, `CC_PAGE_PLAN`), in the ring
+right after Workout and only when a workout is loaded: the workout's name and step (STEP 4 / 9), time DONE
+and TO GO, the whole workout as a profile (one column per pixel, height = target % of FTP, colour = power
+zone, ramps sloping, a dotted 100 % FTP line, the ridden part dimmed, a white marker at the position), then
+NOW (step, target watts, time left) and NEXT (step, target, duration; FINISH on the last step). The view
+gains `wo_plan`, a pointer to the loaded workout's steps (read on the core's task only).
+Options: a ring page (as built); a view opened by tapping the Workout page, like the graphs; folding a
+small profile into the Workout page instead.
+Default used: the ring page. It adds a page press between Workout and Climb.
+Why it matters: spec 5's four pages become five with a workout loaded; the ring rule is otherwise unchanged.
+Answer:
+
+### Q54 · a graph for every metric (Daniel's test ride) · open
+Question: Daniel asked to "tap all the metrics and get a graph the same as the heart rate one". The
+heart-rate graph screen (Q46) now shows any of four metrics (`ui/src/screens_graph.c`, `m->graph`): heart
+rate, power (3 s, banded by power zone at the FTP), cadence and speed (GNSS 3 s, km/h or mph, one decimal).
+The core keeps the last 5 minutes of power, cadence and speed beside heart rate (`core/src/mhist.c`, the
+view's `m_hist`), pushed once a second while recording or paused, reset at START, as Q46. Taps that open
+a graph (`ui_graph_hit`): Main: POWER (the hero), HEART RATE, CADENCE, SPEED; Workout: POWER, CADENCE;
+Climb: POWER; Navigation: SPEED. DISTANCE, ELAPSED and LAP TIME open nothing (they only ever rise). Closing
+is unchanged: a tap anywhere, or left. The Climb page's field is 10 s power; its graph is the 3 s power
+history, the same as Main's.
+Options: as built; graphs for distance and time too; the Climb page graphing 10 s power or gradient.
+Default used: as built. The board keeps its first name, HrGraph; scenarios power, cadence, speed, speedmi,
+speednone, powernone were added.
+Answer:
+
+### Q55 · ride-page labels too small to read (Daniel's test ride) · open
+Question: On the test ride the ride-page labels (11 px, #9AA4B0 on near-black) could not be read. Ride-page
+labels are now 15 px bold in #C9D1DA and units 15 px in #C9D1DA (`UI_RIDE_LABEL_*`, `UI_RIDE_UNIT_*` in
+`ui/src/ui.h`, one place to tune). Knock-ons: Workout's TIME REMAINING is now REMAINING (it ran into INTERVAL
+3 / 6); Main's HEART RATE reads HR while the heart-rate zone chip shows (it ran into the chip); the
+Navigation page's three-across bottom row uses 13 px labels and its original 11 px units (km/h clipped at
+15). Menu screens are unchanged. The graph screens use the ride sizes. Layout lint passes on every scenario.
+Options: as built; larger still (the numbers would need to shrink); a light theme for daylight.
+Default used: as built. This departs from the mockups' label style (spec 12, board text sizes); the
+mockups are not changed.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

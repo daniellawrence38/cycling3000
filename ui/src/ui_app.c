@@ -39,8 +39,9 @@ typedef struct {
     int tap_pending;
     int16_t touch_x0, touch_y0, touch_last_y;
     int16_t tap_x, tap_y;
-    int hr_graph;         /* the heart-rate graph is open over the ride pages (recording only) */
-    int hr_graph_before_tap; /* hr_graph before the last ride-page tap, restored by a double tap */
+    int graph;            /* a metric graph is open over the ride pages (recording only): U.m.graph says which */
+    int graph_before_tap; /* graph before the last ride-page tap, restored by a double tap */
+    ui_graph_t graph_metric_before_tap;
     lv_obj_t *scr;
     lv_group_t *grp;
 } ui_app_t;
@@ -287,10 +288,11 @@ ui_screen_id_t ui_app_visible(void)
     const cc_view_t *v = &U.m.v;
     switch (v->state) {
     case CC_RS_RECORDING: {
-        if (U.hr_graph) return SCR_HR_GRAPH;
+        if (U.graph) return SCR_HR_GRAPH;
         if (U.m.page >= v->ring_n) U.m.page = 0;
         cc_page_t p = v->ring[U.m.page];
         if (p == CC_PAGE_WORKOUT) return SCR_WORKOUT;
+        if (p == CC_PAGE_PLAN) return SCR_PLAN;
         if (p == CC_PAGE_CLIMB) return SCR_CLIMB;
         if (p == CC_PAGE_NAV) {
             if (!v->nav.have_pos) { U.m.empty = UI_EMPTY_GPSWAIT; return SCR_EMPTY; }
@@ -619,10 +621,10 @@ static void gestures(void)
         U.dirty = 1;
         const cc_view_t *v = cc_view();
         if (v->state == CC_RS_RECORDING) {
-            if (g.btn == CC_BTN_L && U.hr_graph) {
+            if (g.btn == CC_BTN_L && U.graph) {
                 /* Left closes the graph, short or held, back to the page it was opened from; it does
                    not also change the page. Right keeps its ride meaning (the core: lap, hold pause). */
-                U.hr_graph = 0;
+                U.graph = 0;
             } else if (g.btn == CC_BTN_L) {
                 int n = v->ring_n ? v->ring_n : 1;
                 U.m.page = g.hold ? (U.m.page + n - 1) % n : (U.m.page + 1) % n;
@@ -718,18 +720,26 @@ static void tap_xy(int16_t x, int16_t y)
     if (U.blank) { U.blank = 0; return; }
     const cc_view_t *v = cc_view();
     if (v->state == CC_RS_RECORDING) {
-        /* Touch while riding has two jobs (spec 4, extended at Daniel's request): a tap on the HEART
-           RATE field of Main opens the heart-rate graph, and a tap anywhere on the graph closes it;
+        /* Touch while riding has two jobs (spec 4, extended at Daniel's request): a tap on a metric
+           opens its graph (ui_graph_hit: QUESTIONS Q46, Q54), and a tap anywhere on a graph closes it;
            a double tap anywhere rings the bell (QUESTIONS Q51). The second tap of a double tap puts the
-           graph back as it was before the first, so ringing on the HR field does not leave it toggled.
+           graph back as it was before the first, so ringing on a metric does not leave its graph open.
            Swipes still do nothing (ui_app_touch). */
         if (cc_cmd_bell_tap(U.now, x, y)) {
-            U.hr_graph = U.hr_graph_before_tap;
+            U.graph = U.graph_before_tap;
+            U.m.graph = U.graph_metric_before_tap;
             return;
         }
-        U.hr_graph_before_tap = U.hr_graph;
-        if (U.hr_graph) U.hr_graph = 0;
-        else if (ui_app_visible() == SCR_MAIN && ui_hr_field_hit(x, y)) U.hr_graph = 1;
+        U.graph_before_tap = U.graph;
+        U.graph_metric_before_tap = U.m.graph;
+        if (U.graph) U.graph = 0;
+        else {
+            int g = ui_graph_hit(ui_app_visible(), x, y);
+            if (g >= 0) {
+                U.m.graph = (ui_graph_t)g;
+                U.graph = 1;
+            }
+        }
         return;
     }
     if (y >= 282) {
@@ -893,7 +903,7 @@ void ui_app_step(uint32_t now_ms)
         if (v->state == CC_RS_RECORDING && U.last_state == CC_RS_READY) U.m.page = 0;
         /* A pause (by hand or auto-pause) shows Paused as always and closes the graph, so a resume
            returns to the ride page it was opened from. */
-        if (v->state != CC_RS_RECORDING) U.hr_graph = 0;
+        if (v->state != CC_RS_RECORDING) U.graph = 0;
         U.last_state = v->state;
         U.last_input_ms = now_ms;
         U.dirty = 1;

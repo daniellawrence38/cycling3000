@@ -355,14 +355,14 @@ int app_walk(const char *dir, int perf)
     press(CC_BTN_R, 100);
     expect(cc_view()->state == CC_RS_RECORDING, "START begins recording");
     ride_for(30);
-    expect(cc_view()->ring_n == 4, "four pages in the ring with a workout and a route");
+    expect(cc_view()->ring_n == 5, "five pages in the ring with a workout and a route");
     expect(ui_app_visible() == SCR_MAIN, "first page is Main");
     expect(cc_view()->hr_ok && cc_view()->hr_zone >= 1 && cc_view()->hr_zone == cc_zone_of_hr(cc_view()->hr, 184),
            "the HEART RATE field has its zone at max HR 184");
     shot("page_main");
-    static const ui_screen_id_t pages[3] = {SCR_WORKOUT, SCR_CLIMB, SCR_NAV};
-    static const char *names[3] = {"page_workout", "page_climb", "page_nav"};
-    for (int i = 0; i < 3; i++) {
+    static const ui_screen_id_t pages[4] = {SCR_WORKOUT, SCR_PLAN, SCR_CLIMB, SCR_NAV};
+    static const char *names[4] = {"page_workout", "page_plan", "page_climb", "page_nav"};
+    for (int i = 0; i < 4; i++) {
         press(CC_BTN_L, 100);
         ride_for(2);
         expect(ui_app_visible() == pages[i], names[i]);
@@ -403,11 +403,31 @@ int app_walk(const char *dir, int perf)
     press(CC_BTN_L, 100);
     ride_for(1);
     expect(ui_app_visible() == SCR_MAIN && m->page == 0, "back on Main for the heart-rate graph");
-    tap(200, 165);
+    /* Every metric opens its graph (QUESTIONS Q54); distance and the times do not */
+    tap(180, 220);
     ride_for(1);
-    expect(ui_app_visible() == SCR_MAIN, "a tap on CADENCE does nothing");
+    expect(ui_app_visible() == SCR_MAIN, "a tap on DISTANCE does nothing");
+    static const struct { int x, y; ui_graph_t g; const char *what; } taps[] = {
+        {200, 165, UI_GRAPH_CADENCE, "a tap on CADENCE opens the cadence graph"},
+        {60, 220, UI_GRAPH_SPEED, "a tap on SPEED opens the speed graph"},
+        {100, 80, UI_GRAPH_POWER, "a tap on POWER opens the power graph"},
+    };
+    for (int i = 0; i < 3; i++) {
+        tap(taps[i].x, taps[i].y);
+        ride_for(1);
+        expect(ui_app_visible() == SCR_HR_GRAPH && m->graph == taps[i].g, taps[i].what);
+        if (taps[i].g == UI_GRAPH_POWER) {
+            const cc_mhist_t *ph = &cc_view()->m_hist[CC_MH_POWER];
+            expect(ph->n >= 90 && cc_view()->power3_ok && cc_mhist_at(ph, 0) == cc_view()->power3,
+                   "the power graph holds the ride's seconds and ends at the POWER value");
+            shot("power_graph");
+        }
+        tap(120, 220);
+        ride_for(1);
+        expect(ui_app_visible() == SCR_MAIN, "a tap on the graph closes it");
+    }
     tap(60, 165);
-    expect(ui_app_visible() == SCR_HR_GRAPH, "a tap on HEART RATE opens the heart-rate graph");
+    expect(ui_app_visible() == SCR_HR_GRAPH && m->graph == UI_GRAPH_HR, "a tap on HEART RATE opens the heart-rate graph");
     ride_for(2);
     {
         const cc_hrhist_t *h = &cc_view()->hr_hist;
