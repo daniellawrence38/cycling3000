@@ -35,12 +35,12 @@ static void main_cell(lv_obj_t *r, int x, int y, int h, const char *lbl, const c
 {
     if (right) ui_vline(r, x + 119, y, h, C_DIV);
     if (bottom) ui_hline(r, x, y + h - 1, 120, C_DIV);
-    ui_caps(r, x + 8, y + 4, 0, LV_TEXT_ALIGN_LEFT, lbl);
+    ui_ride_caps(r, x + 8, y + 4, 0, LV_TEXT_ALIGN_LEFT, lbl);
     int row_bot = y + 4 + 14 + 34;
     lv_obj_t *n = ui_text(r, x + 8, row_bot - 34, 0, 34, &font_c600_36, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, val);
     if (unit && *unit) {
         int w = ui_text_w(&font_c600_36, 0, val);
-        ui_text_bottom(r, x + 8 + w + 4, row_bot - 3, &font_b600_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, unit);
+        ui_text_bottom(r, x + 8 + w + 4, row_bot - 3, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, unit);
         /* unit: CSS normal line box ends 3 px above the row bottom */
     }
     (void)n;
@@ -50,7 +50,27 @@ static void main_cell(lv_obj_t *r, int x, int y, int h, const char *lbl, const c
    first row, 120 x 53 px (spec 12: touch targets at least 44 px). */
 static const int MAIN_ROWS[4] = {140, 193, 247, 300};
 
-int ui_hr_field_hit(int x, int y) { return x >= 0 && x < 120 && y >= MAIN_ROWS[0] && y < MAIN_ROWS[1]; }
+int ui_graph_hit(ui_screen_id_t s, int x, int y)
+{
+    if (x < 0 || x >= 240) return -1;
+    switch (s) {
+    case SCR_MAIN:
+        if (y >= 22 && y < MAIN_ROWS[0]) return UI_GRAPH_POWER;                /* the hero */
+        if (y >= MAIN_ROWS[0] && y < MAIN_ROWS[1]) return x < 120 ? UI_GRAPH_HR : UI_GRAPH_CADENCE;
+        if (y >= MAIN_ROWS[1] && y < MAIN_ROWS[2] && x < 120) return UI_GRAPH_SPEED;
+        return -1;                                                             /* distance, times: none */
+    case SCR_WORKOUT:
+        if (y >= 94 && y < 187) return UI_GRAPH_POWER;
+        if (y >= 262 && y < 304) return UI_GRAPH_CADENCE;
+        return -1;
+    case SCR_CLIMB:
+        return y >= 114 && y < 175 ? UI_GRAPH_POWER : -1;
+    case SCR_NAV:
+        return y >= 257 && y < 304 && x >= 160 ? UI_GRAPH_SPEED : -1;
+    default:
+        return -1;
+    }
+}
 
 void scr_main(lv_obj_t *r, const ui_model_t *m)
 {
@@ -58,13 +78,13 @@ void scr_main(lv_obj_t *r, const ui_model_t *m)
     int mi = v->settings.units == CC_UNITS_MI;
     ui_status(r, m);
     /* hero: POWER · 3S */
-    ui_caps(r, 8, 30, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 3S");
+    ui_ride_caps(r, 8, 30, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 3S");
     char pw[12];
     if (v->power3_ok) snprintf(pw, sizeof pw, "%d", (int)v->power3);
     else snprintf(pw, sizeof pw, "%s", DASH);
     ui_text(r, 8, 44, 0, 84, &font_c700_96, v->power3_ok ? C_TEXT : C_MUTED, LV_TEXT_ALIGN_LEFT, 0, pw);
     int nw = ui_text_w(&font_c700_96, 0, pw);
-    ui_text_bottom(r, 8 + nw + 6, 115, &font_b600_22, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "W");
+    ui_text_bottom(r, 8 + nw + 6, 115, &font_b600_22, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "W");
     int zh = lv_font_get_line_height(&font_b700_20) + 2;
     zone_chip(r, 232, 44 + (83 - zh) / 2, zh, &font_b700_20, v->zone);
     for (int i = 0; i < 7; i++) {
@@ -81,7 +101,8 @@ void scr_main(lv_obj_t *r, const ui_model_t *m)
     ui_fmt_hms(el, sizeof el, v->timer_s);
     ui_fmt_hms(lap, sizeof lap, v->lap_s);
     const int *ys = MAIN_ROWS;
-    main_cell(r, 0, ys[0], ys[1] - ys[0], "HEART RATE", hr, "bpm", 1, 1);
+    /* "HR" when the zone chip shows: at the ride-label size "HEART RATE" runs into the chip */
+    main_cell(r, 0, ys[0], ys[1] - ys[0], v->hr_zone >= 1 ? "HR" : "HEART RATE", hr, "bpm", 1, 1);
     /* Heart-rate zone chip, as power's (QUESTIONS Q47): only once a max HR is set and there is a
        reading, so the board without zones is unchanged */
     if (v->hr_zone >= 1) {
@@ -104,9 +125,9 @@ void scr_workout(lv_obj_t *r, const ui_model_t *m)
     char t[48];
     ui_status(r, m);
     if (!w->complete) {
-        ui_caps(r, 8, 27, 0, LV_TEXT_ALIGN_LEFT, "TIME REMAINING");
+        ui_ride_caps(r, 8, 27, 0, LV_TEXT_ALIGN_LEFT, "REMAINING");
         snprintf(t, sizeof t, "INTERVAL %d / %d", w->step + 1, w->nsteps);
-        ui_caps(r, 232, 27, 0, LV_TEXT_ALIGN_RIGHT, t);
+        ui_ride_caps(r, 232, 27, 0, LV_TEXT_ALIGN_RIGHT, t);
         ui_fmt_hms(t, sizeof t, w->remaining_s);
         ui_text(r, 8, 41, 0, 42, &font_c700_48, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
         char lab[20];
@@ -123,12 +144,12 @@ void scr_workout(lv_obj_t *r, const ui_model_t *m)
     }
     ui_hline(r, 0, 93, 240, C_DIV);
     /* power and target */
-    ui_caps(r, 8, 100, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 3S");
+    ui_ride_caps(r, 8, 100, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 3S");
     char pw[12];
     snprintf(pw, sizeof pw, v->power3_ok ? "%d" : "--", (int)v->power3);
     ui_text(r, 8, 114, 0, 70, &font_c700_76, v->power3_ok ? C_TEXT : C_MUTED, LV_TEXT_ALIGN_LEFT, 0, pw);
-    ui_text_bottom(r, 8 + ui_text_w(&font_c700_76, 0, pw) + 4, 174, &font_b600_18, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "W");
-    ui_caps(r, 232, 129, 0, LV_TEXT_ALIGN_RIGHT, "TARGET");
+    ui_text_bottom(r, 8 + ui_text_w(&font_c700_76, 0, pw) + 4, 174, &font_b600_18, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "W");
+    ui_ride_caps(r, 232, 129, 0, LV_TEXT_ALIGN_RIGHT, "TARGET");
     snprintf(t, sizeof t, "%d\xE2\x80\x93%d", (int)w->lo_w, (int)w->hi_w);
     ui_text(r, 232, 143, 0, 26, &font_c600_24, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, t);
     ui_hline(r, 0, 187, 240, C_DIV);
@@ -151,10 +172,10 @@ void scr_workout(lv_obj_t *r, const ui_model_t *m)
     }
     /* target zone against actual zone */
     snprintf(t, sizeof t, "TARGET Z%d", w->target_zone);
-    ui_caps(r, 8, 222, 0, LV_TEXT_ALIGN_LEFT, t);
+    ui_ride_caps(r, 8, 222, 0, LV_TEXT_ALIGN_LEFT, t);
     if (w->actual_zone) snprintf(t, sizeof t, "ACTUAL Z%d", w->actual_zone);
     else snprintf(t, sizeof t, "ACTUAL --");
-    ui_caps(r, 232, 222, 0, LV_TEXT_ALIGN_RIGHT, t);
+    ui_ride_caps(r, 232, 222, 0, LV_TEXT_ALIGN_RIGHT, t);
     for (int i = 0; i < 7; i++) {
         int x0 = 8 + (i * 227) / 7, x1 = 8 + ((i + 1) * 227) / 7 - 3;
         int live = w->actual_zone == i + 1;
@@ -166,15 +187,15 @@ void scr_workout(lv_obj_t *r, const ui_model_t *m)
     }
     ui_hline(r, 0, 263, 240, C_DIV);
     /* cadence */
-    ui_caps(r, 8, 275, 0, LV_TEXT_ALIGN_LEFT, "CADENCE");
+    ui_ride_caps(r, 8, 275, 0, LV_TEXT_ALIGN_LEFT, "CADENCE");
     char cad[16];
     snprintf(cad, sizeof cad, v->cad_ok ? "%d" : "--", (int)v->cad);
     const char *unit = "rpm";
     char ub[24];
     if (w->rpm) { snprintf(ub, sizeof ub, "/ %d rpm", w->rpm); unit = ub; }
-    int uw = ui_text_w(&font_b600_13, 0, unit);
+    int uw = ui_text_w(&UI_RIDE_UNIT_FONT, 0, unit);
     ui_text(r, 232 - uw - 4, 266, 0, 32, &font_c600_32, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, cad);
-    ui_text_base(r, 232, ui_last_baseline, &font_b600_13, C_MUTED, LV_TEXT_ALIGN_RIGHT, 0, unit);
+    ui_text_base(r, 232, ui_last_baseline, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_RIGHT, 0, unit);
     ui_dots(r, ring_n(m), page_index(m, CC_PAGE_WORKOUT));
 }
 
@@ -235,7 +256,7 @@ void scr_climb(lv_obj_t *r, const ui_model_t *m)
     const cc_nav_view_t *n = &v->nav;
     char t[48];
     ui_status(r, m);
-    ui_caps(r, 8, 29, 0, LV_TEXT_ALIGN_LEFT, "GRADIENT");
+    ui_ride_caps(r, 8, 29, 0, LV_TEXT_ALIGN_LEFT, "GRADIENT");
     if (v->steep) {
         int w = ui_text_w(&font_b700_11, 1, "STEEP") + 12;
         ui_rect(r, 232 - w, 28, w, 16, C_ORANGE, 4);
@@ -251,10 +272,10 @@ void scr_climb(lv_obj_t *r, const ui_model_t *m)
     ui_text(r, 8, 44, 0, 66, &font_c700_76, gc, LV_TEXT_ALIGN_LEFT, 0, t);
     ui_text_base(r, 8 + ui_text_w(&font_c700_76, 0, t) + 4, ui_last_baseline, &font_b600_30, gc, LV_TEXT_ALIGN_LEFT, 0, "%");
     ui_hline(r, 0, 113, 240, C_DIV);
-    ui_caps(r, 8, 120, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 10S");
+    ui_ride_caps(r, 8, 120, 0, LV_TEXT_ALIGN_LEFT, "POWER \xC2\xB7 10S");
     snprintf(t, sizeof t, v->power10_ok ? "%d" : "--", (int)v->power10);
     ui_text(r, 8, 134, 0, 40, &font_c700_46, v->power10_ok ? C_TEXT : C_MUTED, LV_TEXT_ALIGN_LEFT, 0, t);
-    ui_text_bottom(r, 8 + ui_text_w(&font_c700_46, 0, t) + 4, 168, &font_b600_16, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "W");
+    ui_text_bottom(r, 8 + ui_text_w(&font_c700_46, 0, t) + 4, 168, &font_b600_16, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "W");
     int zh = lv_font_get_line_height(&font_b700_18) + 2;
     zone_chip(r, 232, 134 + (40 - zh) / 2, zh, &font_b700_18,
               v->power10_ok ? cc_zone_of_power(v->power10, v->ftp ? v->ftp : 200) : 0);
@@ -274,26 +295,26 @@ void scr_climb(lv_obj_t *r, const ui_model_t *m)
         lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
         lv_obj_set_user_data(o, &climb_prof);
         lv_obj_add_event_cb(o, prof_draw, LV_EVENT_DRAW_MAIN, NULL);
-        ui_text(r, 14, 183, 0, 14, &font_b600_11, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, n->climb_summary);
+        ui_text(r, 14, 183, 0, 16, &font_b600_13, C_STATUS, LV_TEXT_ALIGN_LEFT, 0, n->climb_summary);
         ui_hline(r, 0, 247, 240, C_DIV);
         ui_vline(r, 119, 248, 52, C_DIV);
-        ui_caps(r, 8, 252, 0, LV_TEXT_ALIGN_LEFT, "DIST LEFT");
-        ui_caps(r, 128, 252, 0, LV_TEXT_ALIGN_LEFT, "ASCENT LEFT");
+        ui_ride_caps(r, 8, 252, 0, LV_TEXT_ALIGN_LEFT, "DIST LEFT");
+        ui_ride_caps(r, 128, 252, 0, LV_TEXT_ALIGN_LEFT, "ASCENT LEFT");
         int mi = v->settings.units == CC_UNITS_MI;
         ui_fmt_dist(t, sizeof t, n->climb_dist_left_m, mi);
         ui_text(r, 8, 266, 0, 34, &font_c600_32, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
         int b = ui_last_baseline;
-        ui_text_base(r, 8 + ui_text_w(&font_c600_32, 0, t) + 4, b, &font_b600_13, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
+        ui_text_base(r, 8 + ui_text_w(&font_c600_32, 0, t) + 4, b, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
         snprintf(t, sizeof t, "%" PRIu32, n->climb_ascent_left_m);
         ui_text_base(r, 128, b, &font_c600_32, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
-        ui_text_base(r, 128 + ui_text_w(&font_c600_32, 0, t) + 4, b, &font_b600_13, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "m");
+        ui_text_base(r, 128 + ui_text_w(&font_c600_32, 0, t) + 4, b, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "m");
     } else {
         /* no route, off route or no climbs left: live ascent only (spec 5) */
-        ui_caps(r, 8, 182, 0, LV_TEXT_ALIGN_LEFT, "ASCENT");
+        ui_ride_caps(r, 8, 182, 0, LV_TEXT_ALIGN_LEFT, "ASCENT");
         snprintf(t, sizeof t, v->alt_ok ? "%" PRIu32 : "--", v->ascent_m);
         ui_text(r, 8, 196, 0, 44, &font_c600_46, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
         int b = ui_last_baseline;
-        ui_text_base(r, 8 + ui_text_w(&font_c600_46, 0, t) + 4, b, &font_b600_16, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "m");
+        ui_text_base(r, 8 + ui_text_w(&font_c600_46, 0, t) + 4, b, &font_b600_16, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "m");
     }
     ui_dots(r, ring_n(m), page_index(m, CC_PAGE_CLIMB));
 }
@@ -411,13 +432,13 @@ void scr_nav(lv_obj_t *r, const ui_model_t *m)
     ui_hline(r, 0, 256, 240, C_DIV);
     ui_vline(r, 79, 257, 43, C_DIV);
     ui_vline(r, 159, 257, 43, C_DIV);
-    ui_caps(r, 8, 260, 0, LV_TEXT_ALIGN_LEFT, "DIST LEFT");
-    ui_caps(r, 88, 260, 0, LV_TEXT_ALIGN_LEFT, "ETA");
-    ui_caps(r, 168, 260, 0, LV_TEXT_ALIGN_LEFT, "SPEED");
+    ui_text(r, 8, 260, 0, 16, &font_b700_13, UI_RIDE_LABEL_COLOR, LV_TEXT_ALIGN_LEFT, 1, "DIST LEFT"); /* three across: a size down */
+    ui_text(r, 88, 260, 0, 16, &font_b700_13, UI_RIDE_LABEL_COLOR, LV_TEXT_ALIGN_LEFT, 1, "ETA");
+    ui_text(r, 168, 260, 0, 16, &font_b700_13, UI_RIDE_LABEL_COLOR, LV_TEXT_ALIGN_LEFT, 1, "SPEED");
     ui_fmt_dist(t, sizeof t, n->dist_left_m, mi);
     ui_text(r, 8, 274, 0, 26, &font_c600_28, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
     int b = ui_last_baseline;
-    ui_text_base(r, 8 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_11, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
+    ui_text_base(r, 8 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_11, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
     if (n->eta_valid && v->utc_known) {
         uint32_t loc = v->utc + n->eta_s + (uint32_t)(v->tz_min * 60);
         ui_fmt_clock(t, sizeof t, loc);
@@ -430,7 +451,7 @@ void scr_nav(lv_obj_t *r, const ui_model_t *m)
     ui_text_base(r, 88, b, &font_c600_28, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
     if (v->speed_ok) ui_fmt_speed(t, sizeof t, v->speed_mms, mi); else snprintf(t, sizeof t, "--");
     ui_text_base(r, 168, b, &font_c600_28, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
-    ui_text_base(r, 168 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_11, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, mi ? "mph" : "km/h");
+    ui_text_base(r, 168 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_11, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, mi ? "mph" : "km/h");
     ui_dots(r, ring_n(m), page_index(m, CC_PAGE_NAV));
 }
 
@@ -448,20 +469,20 @@ void scr_paused(lv_obj_t *r, const ui_model_t *m)
     ui_text(r, 230, 22, 0, 44, &font_c700_24, C_BG, LV_TEXT_ALIGN_RIGHT, 0, t);
     ui_text(r, 10, 72, 220, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
             v->pause_auto ? "You stopped moving. Recording resumes when you ride." : "Paused by you. Press RESUME to continue.");
-    ui_caps(r, 8, 112, 0, LV_TEXT_ALIGN_LEFT, "ELAPSED");
+    ui_ride_caps(r, 8, 112, 0, LV_TEXT_ALIGN_LEFT, "ELAPSED");
     ui_fmt_hms(t, sizeof t, v->timer_s);
     ui_text(r, 8, 128, 0, 72, &font_c700_68, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
     ui_hline(r, 0, 205, 240, C_DIV);
     ui_vline(r, 119, 206, 65, C_DIV);
-    ui_caps(r, 8, 214, 0, LV_TEXT_ALIGN_LEFT, "DISTANCE");
-    ui_caps(r, 128, 214, 0, LV_TEXT_ALIGN_LEFT, "AVG POWER");
+    ui_ride_caps(r, 8, 214, 0, LV_TEXT_ALIGN_LEFT, "DISTANCE");
+    ui_ride_caps(r, 128, 214, 0, LV_TEXT_ALIGN_LEFT, "AVG POWER");
     ui_fmt_dist(t, sizeof t, v->dist_m, mi);
     ui_text(r, 8, 228, 0, 34, &font_c600_36, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
     int b = ui_last_baseline;
-    ui_text_base(r, 8 + ui_text_w(&font_c600_36, 0, t) + 3, b, &font_b600_11, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
+    ui_text_base(r, 8 + ui_text_w(&font_c600_36, 0, t) + 3, b, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
     snprintf(t, sizeof t, v->avg_power_ok ? "%d" : "--", (int)v->avg_power);
     ui_text_base(r, 128, b, &font_c600_36, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
-    ui_text_base(r, 128 + ui_text_w(&font_c600_36, 0, t) + 3, b, &font_b600_11, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "W");
+    ui_text_base(r, 128 + ui_text_w(&font_c600_36, 0, t) + 3, b, &UI_RIDE_UNIT_FONT, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "W");
     ui_hline(r, 0, 271, 240, C_DIV);
     lv_obj_t *menu = ui_hit(r, 0, 276, 100, 44);
     lv_obj_t *res = ui_hit(r, 140, 276, 100, 44);

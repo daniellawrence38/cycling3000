@@ -60,6 +60,7 @@ typedef struct {
     int lowbatt15, lowbatt5;
     cc_alerts_t al;
     cc_hrhist_t hrh;              /* last 5 min of heart rate (the graph screen) */
+    cc_mhist_t mh[CC_MH_COUNT];   /* last 5 min of power, cadence, speed (QUESTIONS Q54) */
     cc_ride_meta_t summary;
     uint32_t saved_seq;
     int power_off;
@@ -347,6 +348,7 @@ static void reset_ride(void)
     S.nextstep_active = 0;
     cc_alerts_init(&S.al);
     cc_hrhist_reset(&S.hrh);
+    for (int i = 0; i < CC_MH_COUNT; i++) cc_mhist_reset(&S.mh[i]);
 }
 
 int cc_cmd_start(uint32_t now_ms)
@@ -765,8 +767,13 @@ static void second(uint32_t now_ms)
     /* The heart-rate graph's history: the same one-second value the FIT record takes (an empty
        second is a gap, never the previous reading), kept while paused too so the graph shows the
        recovery at a stop. Wall seconds, so the x axis is real time. */
-    if (recording || paused)
+    if (recording || paused) {
         cc_hrhist_push(&S.hrh, hr_ok, hr);
+        /* The metric graphs (QUESTIONS Q54): the values the ride pages show that second */
+        cc_mhist_push(&S.mh[CC_MH_POWER], pw3_ok, pw3);
+        cc_mhist_push(&S.mh[CC_MH_CADENCE], cad_ok, cad);
+        cc_mhist_push(&S.mh[CC_MH_SPEED], spd_ok, (int32_t)(((uint64_t)spd * 36u + 500u) / 1000u));
+    }
 
     cc_alt_second(&S.alt, recording, S.dist_cm, spd_ok ? spd : 0, fix_ok, S.fix.alt_m);
 
@@ -957,8 +964,10 @@ static void fill_view(uint32_t now_ms)
         v->workout_secs = S.wo.total_secs;
         v->workout_steps = S.wo.nsteps;
         v->wo = S.eng.view;
+        v->wo_plan = &S.wo;
     } else {
         memset(&v->wo, 0, sizeof v->wo);
+        v->wo_plan = NULL;
     }
     v->route_loaded = S.rt_loaded;
     if (S.rt_loaded) {
@@ -970,7 +979,10 @@ static void fill_view(uint32_t now_ms)
     cc_nav_view(&S.nav, S.alt.have ? S.alt.ascent : -1.0f, &v->nav);
     v->ring_n = 0;
     v->ring[v->ring_n++] = CC_PAGE_MAIN;
-    if (S.wo_loaded) v->ring[v->ring_n++] = CC_PAGE_WORKOUT;
+    if (S.wo_loaded) {
+        v->ring[v->ring_n++] = CC_PAGE_WORKOUT;
+        v->ring[v->ring_n++] = CC_PAGE_PLAN;
+    }
     v->ring[v->ring_n++] = CC_PAGE_CLIMB;
     if (S.rt_loaded) v->ring[v->ring_n++] = CC_PAGE_NAV;
     v->banner = S.al.visible;
@@ -995,6 +1007,7 @@ static void fill_view(uint32_t now_ms)
     v->saved_ride_id = S.summary.ride_id;
     v->bell_seq = S.bell_seq;
     v->hr_hist = S.hrh;
+    memcpy(v->m_hist, S.mh, sizeof v->m_hist);
 }
 
 void cc_tick(uint32_t now_ms)

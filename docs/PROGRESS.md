@@ -1207,3 +1207,29 @@ tap-level detector. Host tests 26/26 with the UI built; layout lint clean.
 **Not verified.** Firmware not compiled here (no ESP-IDF): run `make fw-check` or `make fw-build`. Never
 run on the unit. The tone code is a guess.
 
+## After the first test ride: readable labels, a Plan page, graphs for every metric · 5 December 2026
+
+Daniel's notes from his test ride: the labels could not be read, he wanted a screen showing where he is in
+the workout, and a graph for every metric like the heart-rate one. Questions Q53 to Q55.
+
+**What exists.**
+- Labels (Q55): ride-page labels 15 px bold and units 15 px, both #C9D1DA, from `UI_RIDE_LABEL_*` and
+  `UI_RIDE_UNIT_*` in `ui/src/ui.h`; `ui_ride_caps` in `ui_kit.c`. Two labels shortened, the Navigation
+  bottom row a size down (Q55). No new fonts: both sizes already existed.
+- Plan page (Q53): `ui/src/screens_plan.c`, `CC_PAGE_PLAN` after Workout in the ring when a workout is
+  loaded (`CC_RING_MAX` 5), the view's `wo_plan`. Scenarios Plan:running, ramp, laststep, complete.
+- Metric graphs (Q54): `core/src/mhist.c` (5 min of power, cadence, speed; ring, stats and a "nice"
+  axis), the view's `m_hist`; `ui/src/screens_graph.c` replaces `screens_hrgraph.c` and draws heart rate,
+  power, cadence or speed; `ui_graph_hit` decides which tap opens which graph. Power is banded by power
+  zone at the FTP; heart rate keeps its zone bands.
+
+**Verified.** Core tests 27/27 and 25/25 under ASan+UBSan, including `test_mhist` (ring, stats, the axis
+rule over a grid of ranges, and the core recording power, cadence and speed as the pages show them) and
+`test_alerts` (the ring with a workout is Main, Workout, Plan, Climb). Host build with the UI: layout lint
+clean on every scenario; `ui_walk` rides a recorded ride with a real workout through all five pages and
+opens the cadence, speed, power and heart-rate graphs by tap.
+
+**Not verified.** Not run on the unit; the firmware was not compiled here (no ESP-IDF): run `make
+fw-check` or `make fw-build`. The view grows by about 1.8 KB (the three histories); check the core task's
+stack and the snapshot copy time on the unit. Readability in sunlight is Daniel's call.
+

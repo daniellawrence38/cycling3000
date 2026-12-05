@@ -28,8 +28,9 @@ void ui_model_demo(ui_model_t *m)
     v->settings.autopause = 1;
     v->settings.tz_min = 480;
     v->tz_min = 480;
-    v->ring_n = 4;
-    v->ring[0] = CC_PAGE_MAIN; v->ring[1] = CC_PAGE_WORKOUT; v->ring[2] = CC_PAGE_CLIMB; v->ring[3] = CC_PAGE_NAV;
+    v->ring_n = 5;
+    v->ring[0] = CC_PAGE_MAIN; v->ring[1] = CC_PAGE_WORKOUT; v->ring[2] = CC_PAGE_PLAN; v->ring[3] = CC_PAGE_CLIMB;
+    v->ring[4] = CC_PAGE_NAV;
     /* ride values shown on Main and Alerts */
     v->state = CC_RS_RECORDING;
     v->power3_ok = 1; v->power3 = 248; v->zone = 4;
@@ -91,6 +92,53 @@ static void workout_base(ui_model_t *m, int power, int zone, cc_pill_state_t pil
 static void f_wo_in(ui_model_t *m) { workout_base(m, 252, 4, CC_PILL_IN, 0); }
 static void f_wo_high(ui_model_t *m) { workout_base(m, 291, 5, CC_PILL_HIGH, 31); }
 static void f_wo_low(ui_model_t *m) { workout_base(m, 214, 3, CC_PILL_LOW, 33); }
+
+/* Plan (QUESTIONS Q53): "4 x 8 min threshold" at FTP 260, 9 steps, 60 min: a 10 min warm-up ramp, four
+   8 min threshold steps with 4 min recoveries between them, a 6 min cool-down ramp. */
+static cc_workout_t plan_wo;
+static void plan_base(ui_model_t *m, int step, uint32_t elapsed)
+{
+    ui_model_demo(m);
+    cc_workout_t *p = &plan_wo;
+    memset(p, 0, sizeof *p);
+    set_str(p->name, sizeof p->name, "4 x 8 min threshold");
+    int n = 0;
+    p->steps[n++] = (cc_step_t){600, 500, 750, 1, 0, 0, 0, "Warm up"};
+    for (int i = 0; i < 4; i++) {
+        p->steps[n++] = (cc_step_t){480, 950, 1000, 0, 0, (uint8_t)(i + 1), 4, "Threshold"};
+        if (i < 3) p->steps[n++] = (cc_step_t){240, 500, 600, 0, 0, 0, 0, "Recover"};
+    }
+    p->steps[n++] = (cc_step_t){360, 600, 450, 1, 0, 0, 0, "Cool down"};
+    p->nsteps = (uint8_t)n;
+    for (int i = 0; i < n; i++) p->total_secs += p->steps[i].secs;
+    cc_view_t *v = &m->v;
+    v->wo_plan = p;
+    v->workout_secs = p->total_secs;
+    v->workout_steps = p->nsteps;
+    set_str(v->workout_name, sizeof v->workout_name, p->name);
+    cc_wo_view_t *w = &v->wo;
+    const cc_step_t *s = &p->steps[step];
+    w->loaded = 1; w->step = step; w->nsteps = p->nsteps; w->label = s->label;
+    w->step_secs = s->secs; w->elapsed_s = elapsed; w->remaining_s = s->secs - elapsed;
+    int32_t pc = s->ramp ? cc_ramp_p10(s->p0, s->p1, s->secs, (int32_t)elapsed) : -1;
+    if (s->ramp) { w->lo_w = w->hi_w = (pc * 260 + 500) / 1000; w->target_zone = cc_zone_of_p10(pc); }
+    else { w->lo_w = (s->p0 * 260 + 500) / 1000; w->hi_w = (s->p1 * 260 + 500) / 1000; w->target_zone = cc_zone_of_p10((s->p0 + s->p1) / 2); }
+    if (step + 1 < p->nsteps) {
+        const cc_step_t *nx = &p->steps[step + 1];
+        w->has_next = 1; w->next_label = nx->label; w->next_secs = nx->secs;
+        w->next_lo_w = (nx->p0 * 260 + 500) / 1000; w->next_hi_w = (nx->p1 * 260 + 500) / 1000;
+        if (nx->ramp) w->next_hi_w = w->next_lo_w; /* a ramp shows where it starts */
+        w->next_zone = cc_zone_of_p10(nx->ramp ? nx->p0 : (nx->p0 + nx->p1) / 2);
+    }
+}
+static void f_plan_mid(ui_model_t *m) { plan_base(m, 3, 199); }
+static void f_plan_ramp(ui_model_t *m) { plan_base(m, 0, 300); }
+static void f_plan_last(ui_model_t *m) { plan_base(m, 8, 120); }
+static void f_plan_done(ui_model_t *m)
+{
+    plan_base(m, 8, 360);
+    m->v.wo.complete = 1; m->v.wo.remaining_s = 0; m->v.wo.has_next = 0;
+}
 
 static void f_climb(ui_model_t *m)
 {
@@ -327,6 +375,52 @@ static void f_maxhr_ch(ui_model_t *m) { f_list(m); m->v.max_hr = 185; m->maxhr_e
 static void f_maxhr_off(ui_model_t *m) { f_list(m); m->v.max_hr = 0; m->maxhr_edit = 0; }
 static void f_maxhr_to_off(ui_model_t *m) { f_list(m); m->v.max_hr = 185; m->maxhr_edit = 0; m->focus = 1; }
 
+/* The other metric graphs (QUESTIONS Q54). Five minutes of a threshold interval: two 2 min efforts at
+   ~255 W / 92 rpm with a 1 min easy spin between them, a short sprint at the end. Speed is outdoors. */
+static int32_t mg_power(int s)
+{
+    int32_t base = (s % 7) * 4 - 12;                        /* a little ripple */
+    if (s < 120) return 250 + base;
+    if (s < 180) return 140 + base;
+    if (s < 285) return 258 + base;
+    return 520 + (s - 285) * 25;                           /* the sprint */
+}
+static int32_t mg_cad(int s) { return s >= 120 && s < 180 ? 84 + (s % 5) : s < 285 ? 91 + (s % 4) : 108 + (s % 6); }
+static int32_t mg_speed(int s) { return (s >= 120 && s < 180 ? 285 : s < 285 ? 336 : 405) + (s % 9) - 4; } /* tenths */
+
+static void mg_fill(ui_model_t *m, ui_graph_t g, int speed_ok)
+{
+    ui_model_demo(m);
+    m->graph = g;
+    cc_view_t *v = &m->v;
+    for (int c = 0; c < CC_MH_COUNT; c++) cc_mhist_reset(&v->m_hist[c]);
+    for (int s = 0; s < CC_MHIST_N; s++) {
+        cc_mhist_push(&v->m_hist[CC_MH_POWER], 1, mg_power(s));
+        cc_mhist_push(&v->m_hist[CC_MH_CADENCE], 1, mg_cad(s));
+        cc_mhist_push(&v->m_hist[CC_MH_SPEED], speed_ok, mg_speed(s));
+    }
+    v->power3 = cc_mhist_at(&v->m_hist[CC_MH_POWER], 0);
+    v->zone = cc_zone_of_power(v->power3, v->ftp);
+    v->cad = cc_mhist_at(&v->m_hist[CC_MH_CADENCE], 0);
+    v->speed_ok = speed_ok;
+    v->speed_mms = speed_ok ? (uint32_t)(mg_speed(CC_MHIST_N - 1) * 1000 / 36) : 0;
+}
+static void f_mg_power(ui_model_t *m) { mg_fill(m, UI_GRAPH_POWER, 1); }
+static void f_mg_cad(ui_model_t *m) { mg_fill(m, UI_GRAPH_CADENCE, 1); }
+static void f_mg_speed(ui_model_t *m) { mg_fill(m, UI_GRAPH_SPEED, 1); }
+static void f_mg_speed_mi(ui_model_t *m) { mg_fill(m, UI_GRAPH_SPEED, 1); m->v.settings.units = CC_UNITS_MI; }
+/* Indoors on the trainer: no GPS, so no speed */
+static void f_mg_speed_none(ui_model_t *m) { mg_fill(m, UI_GRAPH_SPEED, 0); }
+/* No power meter paired */
+static void f_mg_power_none(ui_model_t *m)
+{
+    mg_fill(m, UI_GRAPH_POWER, 1);
+    cc_mhist_reset(&m->v.m_hist[CC_MH_POWER]);
+    for (int i = 0; i < 95; i++) cc_mhist_push(&m->v.m_hist[CC_MH_POWER], 0, 0);
+    m->v.power3_ok = 0; m->v.zone = 0;
+    m->v.power_state = CC_SENS_OFF;
+}
+
 /* No strap paired: nothing recorded */
 static void f_hrg_empty(ui_model_t *m)
 {
@@ -344,6 +438,10 @@ const ui_scenario_t ui_scenarios[] = {
     {"Workout", "inrange", SCR_WORKOUT, f_wo_in},
     {"Workout", "high", SCR_WORKOUT, f_wo_high},
     {"Workout", "low", SCR_WORKOUT, f_wo_low},
+    {"Plan", "running", SCR_PLAN, f_plan_mid},
+    {"Plan", "ramp", SCR_PLAN, f_plan_ramp},
+    {"Plan", "laststep", SCR_PLAN, f_plan_last},
+    {"Plan", "complete", SCR_PLAN, f_plan_done},
     {"Climb", "only", SCR_CLIMB, f_climb},
     {"Nav", "ontrack", SCR_NAV, f_nav_on},
     {"Nav", "turn", SCR_NAV, f_nav_turn},
@@ -392,6 +490,13 @@ const ui_scenario_t ui_scenarios[] = {
     {"HrGraph", "gaps", SCR_HR_GRAPH, f_hrg_gaps},
     {"HrGraph", "lost", SCR_HR_GRAPH, f_hrg_lost},
     {"HrGraph", "empty", SCR_HR_GRAPH, f_hrg_empty},
+    /* the other metrics (QUESTIONS Q54) */
+    {"HrGraph", "power", SCR_HR_GRAPH, f_mg_power},
+    {"HrGraph", "cadence", SCR_HR_GRAPH, f_mg_cad},
+    {"HrGraph", "speed", SCR_HR_GRAPH, f_mg_speed},
+    {"HrGraph", "speedmi", SCR_HR_GRAPH, f_mg_speed_mi},
+    {"HrGraph", "speednone", SCR_HR_GRAPH, f_mg_speed_none},
+    {"HrGraph", "powernone", SCR_HR_GRAPH, f_mg_power_none},
     /* heart-rate zones (QUESTIONS Q47); not mockup boards */
     {"HrGraph", "zones", SCR_HR_GRAPH, f_hrg_zones},
     {"HrGraph", "zonesgaps", SCR_HR_GRAPH, f_hrg_zones_gaps},

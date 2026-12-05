@@ -38,6 +38,9 @@ extern "C" {
 /* ------------------------------------------------------------------ the model */
 #define UI_MAX_LIST 24
 
+/* The metric graphs (QUESTIONS Q46, Q54). UI_GRAPH_HR is 0 so a zeroed model shows heart rate. */
+typedef enum { UI_GRAPH_HR = 0, UI_GRAPH_POWER, UI_GRAPH_CADENCE, UI_GRAPH_SPEED } ui_graph_t;
+
 typedef enum {
     SCR_MAIN, SCR_WORKOUT, SCR_CLIMB, SCR_NAV, SCR_WORKOUTS, SCR_WORKOUT_DETAIL, SCR_READY, SCR_MENU, SCR_SENSORS,
     SCR_ADD_SENSOR, SCR_POWER_METER, SCR_PROFILE, SCR_ROUTES, SCR_ROUTE_DETAIL, SCR_HISTORY, SCR_SUMMARY, SCR_PAUSED,
@@ -45,6 +48,7 @@ typedef enum {
     SCR_HR_GRAPH, /* not a mockup board: the heart-rate graph Daniel asked for (QUESTIONS) */
     SCR_PROFILE_MENU, /* not a mockup board: Profile with FTP and max heart rate (QUESTIONS Q47) */
     SCR_MAX_HR,       /* not a mockup board: the max heart rate editor, laid out as Profile (FTP) */
+    SCR_PLAN,         /* not a mockup board: where you are in the workout (QUESTIONS Q53) */
     SCR_COUNT
 } ui_screen_id_t;
 
@@ -105,6 +109,7 @@ typedef struct {
     int focus;                   /* focused row or button on list screens */
     int scroll;                  /* first visible row */
     int page;                    /* index into v.ring on ride pages */
+    ui_graph_t graph;            /* which metric the graph screen shows (QUESTIONS Q54) */
     /* paused screen */
     uint32_t paused_s;
 } ui_model_t;
@@ -142,6 +147,14 @@ void ui_vline(lv_obj_t *p, int x, int y, int h, uint32_t c);
 lv_obj_t *ui_hit(lv_obj_t *p, int x, int y, int w, int h);
 /* 11 px caps label, letter spacing .08em, muted, 14 px line */
 lv_obj_t *ui_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const char *s);
+/* Ride-page field labels and units (Daniel's test ride, 5 December 2026: the 11 px grey labels were
+   unreadable while riding). One place to tune them. */
+#define UI_RIDE_LABEL_FONT  font_b700_15
+#define UI_RIDE_LABEL_LH    17
+#define UI_RIDE_LABEL_COLOR C_STATUS
+#define UI_RIDE_UNIT_FONT   font_b600_15
+#define UI_RIDE_UNIT_COLOR  C_STATUS
+lv_obj_t *ui_ride_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const char *s);
 
 void ui_status(lv_obj_t *root, const ui_model_t *m);
 void ui_header36(lv_obj_t *root, int y, const char *title, const char *right);
@@ -200,7 +213,8 @@ void scr_empty(lv_obj_t *r, const ui_model_t *m);
 void scr_heart_rate(lv_obj_t *r, const ui_model_t *m);
 void scr_phone(lv_obj_t *r, const ui_model_t *m);
 void scr_settings(lv_obj_t *r, const ui_model_t *m);
-void scr_hr_graph(lv_obj_t *r, const ui_model_t *m); /* heart rate, last 5 min (screens_hrgraph.c) */
+void scr_plan(lv_obj_t *r, const ui_model_t *m);     /* workout position (screens_plan.c) */
+void scr_graph(lv_obj_t *r, const ui_model_t *m);    /* one metric, last 5 min (screens_graph.c) */
 void scr_profile_menu(lv_obj_t *r, const ui_model_t *m); /* FTP and max HR rows, the heart-rate zones */
 void scr_max_hr(lv_obj_t *r, const ui_model_t *m);       /* max heart rate editor */
 
@@ -209,8 +223,9 @@ void ui_zone_chip(lv_obj_t *p, int x_right, int y, int h, const lv_font_t *f, in
 /* c mixed over the background at alpha a256 of 256, as one opaque colour (cheap to draw). */
 uint32_t ui_mix_bg(uint32_t c, int a256);
 
-/* 1 if (x, y) is on Main's HEART RATE field, the tap that opens the heart-rate graph. */
-int ui_hr_field_hit(int x, int y);
+/* The metric graph a tap at (x, y) on ride screen s opens, or -1 (QUESTIONS Q46, Q54): power, heart rate,
+   cadence and speed on Main; power and cadence on Workout; power on Climb; speed on Navigation. */
+int ui_graph_hit(ui_screen_id_t s, int x, int y);
 
 /* The ride-page overlays (banner, hold bar), drawn above any ride page. */
 void ui_overlays(lv_obj_t *r, const ui_model_t *m);

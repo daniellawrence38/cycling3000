@@ -117,6 +117,11 @@ lv_obj_t *ui_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const ch
     return ui_text(p, x, y, w, 14, &font_b600_11, C_MUTED, al, 1, s);
 }
 
+lv_obj_t *ui_ride_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const char *s)
+{
+    return ui_text(p, x, y, w, UI_RIDE_LABEL_LH, &UI_RIDE_LABEL_FONT, UI_RIDE_LABEL_COLOR, al, 1, s);
+}
+
 /* ------------------------------------------------------------------ status bar (22 px) */
 void ui_status(lv_obj_t *r, const ui_model_t *m)
 {
