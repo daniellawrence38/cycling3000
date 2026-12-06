@@ -285,6 +285,12 @@ class UnitSession(
         if (st != Status.OK) throw UnitRefused(st, statusText(st))
     }
 
+    fun rideDelete(rideId: Long) = call { c ->
+        val st = c.rideDelete(rideId)
+        if (st != Status.OK && st != Status.NOT_FOUND) throw UnitRefused(st, statusText(st))
+        _status.value = _status.value.copy(rides = c.rideList())
+    }
+
     /** Listens for events while idle (EVENT_STATE, EVENT_RIDE_SAVED). Returns false if not connected. */
     fun idle(ms: Long): Boolean {
         val c = synchronized(lock) { client } ?: return false

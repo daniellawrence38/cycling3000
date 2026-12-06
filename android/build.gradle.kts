@@ -3,8 +3,9 @@
 // JVM modules (:core, :testing, :sync) build and test without the SDK or Google's repository.
 buildscript {
     val props = file("local.properties")
-    val sdk = (if (props.exists()) props.readLines().firstOrNull { it.startsWith("sdk.dir=") }?.substringAfter("=") else null)
-        ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+    val sdk = props.takeIf { it.exists() }?.inputStream()?.use {
+        java.util.Properties().apply { load(it) }.getProperty("sdk.dir")
+    } ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
     if (sdk != null && file(sdk).isDirectory) {
         repositories { google(); mavenCentral(); gradlePluginPortal() }
         dependencies {

@@ -184,15 +184,36 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
         return (0 until r.u8()).map { RideInfo(r.u32(), r.u32(), r.u8(), r.u32(), r.u32()) }
     }
 
-    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN. */
+    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN. Caps read chunks at 960 B so the
+     * unit's NimBLE mbuf pool is not overrun by a 17-packet burst, and halves + retries on timeout. */
     fun rideFetch(rideId: Long, progress: (Long, Long) -> Unit = { _, _ -> }): ByteArray {
         val r = ByteReader(ok(request(Op.RIDE_OPEN, ByteBuf().u32(rideId).toByteArray(), 10000), "RIDE_OPEN"))
         val size = r.u32(); val crc = r.u32()
         val out = ByteBuf(size.toInt() + 16)
+        var readChunk = minOf(chunk, 960)
+        val minChunk = (dataCap - 3).coerceAtLeast(16)
         while (out.size < size) {
-            val p = ok(request(Op.RIDE_READ, ByteBuf().u32(rideId).u32(out.size.toLong()).u16(chunk).toByteArray()), "RIDE_READ")
-            if (p.isEmpty()) break
-            out.bytes(p)
+            var p: ByteArray? = null
+            var lastErr: LinkException? = null
+            for (attempt in 0 until 4) {
+                try {
+                    val reqPayload = ByteBuf().u32(rideId).u32(out.size.toLong()).u16(readChunk).toByteArray()
+                    p = ok(request(Op.RIDE_READ, reqPayload, timeoutMs = 5000), "RIDE_READ")
+                    break
+                } catch (e: LinkException) {
+                    if (e.status >= 0 || attempt == 3) throw e
+                    lastErr = e
+                    readChunk = maxOf(minChunk, readChunk / 2)
+                    val drainUntil = clock() + 200
+                    while (clock() < drainUntil) {
+                        val pkt = t.receive(50) ?: break
+                        rx.feed(pkt, clock())
+                    }
+                }
+            }
+            val bytes = p ?: throw (lastErr ?: LinkException("RIDE_READ failed"))
+            if (bytes.isEmpty()) break
+            out.bytes(bytes)
             progress(out.size.toLong(), size)
         }
         val data = out.toByteArray()

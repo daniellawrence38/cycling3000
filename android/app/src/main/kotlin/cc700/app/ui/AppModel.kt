@@ -2,6 +2,7 @@ package cc700.app.ui
 
 import android.app.Application
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc700.app.data.AppSettings
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** What the screens show and the actions they take. Unit requests run on the graph's unit thread. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -89,6 +91,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         unit("Connecting") { g.session.connect() }
     }
     fun disconnect() = unit("Disconnecting") { g.session.disconnect() }
+    fun refresh() = unit("Refreshing") { g.session.refresh() }
     fun forget() = unit("Forgetting") { g.session.forget() }
 
     private val _found = MutableStateFlow<List<FoundUnit>?>(null)
@@ -326,6 +329,79 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             g.rides.setStart(r.rideId, startUtc)
             UploadWorker.enqueue(getApplication(), replace = true)
         }
+    }
+
+    fun rideHasFit(r: RideRecord): Boolean = g.rides.hasFit(r)
+    fun rideFitBytes(r: RideRecord): ByteArray? = g.rides.uploadBytes(r)
+    fun rideExportName(r: RideRecord): String = g.rides.exportName(r)
+
+    fun exportRideFit(r: RideRecord, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = g.rides.uploadBytes(r)
+            if (bytes == null) {
+                _message.value = "FIT file is not on this phone yet."
+                return@launch
+            }
+            val name = g.rides.exportName(r)
+            val ok = runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+            }.getOrDefault(false)
+            _message.value = if (ok) "Saved $name" else "Could not write the FIT file."
+        }
+    }
+
+    fun prepareShareFit(r: RideRecord, onReady: (Uri, String) -> Unit) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val name = g.rides.exportName(r)
+            val uri = withContext(Dispatchers.IO) {
+                val bytes = g.rides.uploadBytes(r) ?: return@withContext null
+                val dir = File(app.cacheDir, "exports").apply { mkdirs() }
+                val file = File(dir, name)
+                file.writeBytes(bytes)
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            }
+            if (uri == null) _message.value = "FIT file is not on this phone yet."
+            else onReady(uri, name)
+        }
+    }
+
+    fun fetchRideFit(r: RideRecord, onLoaded: (ByteArray) -> Unit) {
+        viewModelScope.launch {
+            _busy.value = "Fetching ride FIT"
+            try {
+                val bytes = withContext(g.unitThread) { g.rides.fetchFit(r) }
+                onLoaded(bytes)
+            } catch (e: UnitRefused) {
+                _message.value = e.message
+            } catch (e: IllegalArgumentException) {
+                _message.value = e.message
+            } catch (e: Exception) {
+                _message.value = e.message ?: e.javaClass.simpleName
+            } finally {
+                _busy.value = null
+            }
+        }
+    }
+
+    fun deleteLocalRide(r: RideRecord, alsoOnUnit: Boolean = false) {
+        if (alsoOnUnit) {
+            unit("Deleting ride") {
+                g.session.rideDelete(r.rideId)
+                g.rides.deleteLocal(r.rideId)
+                _message.value = "Deleted ride from phone and unit"
+            }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                g.rides.deleteLocal(r.rideId)
+                _message.value = "Removed ride from history"
+            }
+        }
+    }
+
+    fun deleteRideOnUnit(rideId: Long) = unit("Deleting ride from unit") {
+        g.session.rideDelete(rideId)
+        _message.value = "Deleted ride from unit"
     }
 
     // ------------------------------------------------------------------ settings

@@ -97,7 +97,31 @@ class RideSync(
         publish()
     }
 
-    /** The FIT file as it will be uploaded (times shifted if needed). */
+    /** Fetches the FIT file for an existing ride and saves it locally (returns time-shifted bytes if applicable). */
+    @Synchronized
+    fun fetchFit(r: RideRecord): ByteArray {
+        val data = unit.rideFetch(r.rideId)
+        files.write(r.fileName, data)
+        return if (r.timeOffsetS != 0L) shiftFitTimes(data, r.timeOffsetS) else data
+    }
+
+    /** True when the ride's FIT file is stored locally on the phone. */
+    fun hasFit(r: RideRecord): Boolean = files.read(r.fileName) != null
+
+    /** Filename for saving/sharing the ride's FIT file (e.g. for manual Strava upload). */
+    fun exportName(r: RideRecord): String = uploadName(r.startUtc)
+
+    /** Removes a ride from the phone's history and deletes its local FIT file. */
+    @Synchronized
+    fun deleteLocal(rideId: Long) {
+        val existing = store.get(rideId)
+        if (existing != null) files.delete(existing.fileName)
+        files.delete("ride-$rideId.fit")
+        store.delete(rideId)
+        publish()
+    }
+
+    /** The FIT file as it will be uploaded or exported (times shifted if needed). */
     fun uploadBytes(r: RideRecord): ByteArray? {
         val data = files.read(r.fileName) ?: return null
         return if (r.timeOffsetS != 0L) shiftFitTimes(data, r.timeOffsetS) else data
@@ -169,7 +193,7 @@ class RideSync(
                 /* marked on the next connect */
             }
         }
-        files.delete(r.fileName)
+        // Keep the fetched FIT file locally so the user can view ride charts/maps and export to Strava.
     }
 
     companion object {
