@@ -761,6 +761,19 @@ Default used: as built. This departs from the mockups' label style (spec 12, boa
 mockups are not changed.
 Answer: Daniel approved the change as built on 5 December 2026 ("Yep looks good, approved", PR #4).
 
+### Q56 · the bell is too quiet: which stock tone is loudest · open
+Question: Daniel flashed `cb2ec56` on 6 December 2026 and found the bell not loud enough. The buzzer is a
+sealed piezo driven by the nRF; the ESP32 only sends a stock tone code (`e2 01 <tone>`, tone < 0x1C,
+Q51), so there is no volume to raise. A piezo is much louder near its resonance, so the code matters:
+`CC_BELL_TONE 0x01` was a first guess. `make fw-tonefind` builds a finder (`BELL_TONE_FINDER 1`): each
+ring plays the next code, 0 to 27 and round again, and shows "Tone n of 27 (0xNN)" at the top of the
+screen. It uses only the frame Q51 approved, one tone per ring, at most one ring a second.
+Options: the loudest code by ear as `CC_BELL_TONE`; two or three strikes per ring (300 ms apart); the
+phone plays `tools/bell/bell.wav`; an external BLE bell pod (TRAINER.md, Bell).
+Default used: `0x01` until Daniel names a code. A mechanical bell stays fitted either way.
+Why it matters: the bell is a warning device; a beeper too quiet to hear is worse than none.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

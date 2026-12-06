@@ -10,7 +10,7 @@ Version 0.1 · 3 December 2026 · enhancement to spec 0.5 (out of v1 scope there
 | Control sequencer (Request Control → Start → targets; one write in flight; coalescing; SIM rate limit with urgent bypass for shifts; timeout/retry; re-request on Control Lost, Reset or "not permitted"; keep-alive; power clamp) | `trainer.h`, `trainer.c` | Host-tested with a scripted fake |
 | Virtual-shift gearbox (24 gears, grade scaling, trainer-mass correction, gain, trim, saturation, ERG offset) | `vshift.h`, `vshift.c` | Host-tested; cross-checked against the Python port |
 | Bell trigger (power short press, double tap, shared cooldown, scroll suppression) and tone pattern | `bell.h`, `bell.c`, `hal/hal_sound.h` | Host-tested. No sound backend yet |
-| Bench program for the Volt (laptop, BLE) | `tools/trainer_bench/volt_bench.py`, `vshift.py` | Run end to end against its mock trainer only. **The BLE path has never touched a real trainer** |
+| Bench program for the Volt (laptop, BLE) | `tools/trainer_bench/volt_bench.py`, `vshift.py` | Run against the real Volt on 6 December 2026 (info, data, ERG): see Bench results. `sim` and `shift` not yet run |
 | Bell audio | `tools/bell/bell.wav` (16 kHz sample for phone or I2S), `bell_piezo_preview.wav` | Generated |
 
 Build and test: `make test-c` (the three new tests are `test_ftms`, `test_trainer`, `test_vshift_bell`). The bench tool's analysis is covered by `tools/tests/test_trainer_bench.py` (mock trainer, no BLE).
@@ -78,6 +78,34 @@ Setup: Python 3.11+, `pip install bleak`, then run from `tools/trainer_bench`. C
 `all --address A` runs steps 2 to 6 with a pause between each. Every step writes `runs/<time>_<step>.csv` (every notification) and `.json` (summary plus every control-point result and round-trip time). Send me the `runs` folder afterwards.
 
 What I need from steps 6 and 7 to finish the firmware defaults: m_t, grade-min and grade-max (these become `cc_vshift_t` defaults), whether gain 1.0 feels right or too steppy, and the shift response time. If negative grade is not honoured, the fix is to ride a smaller real gear (e.g. 34×21) so that most of the virtual gears sit at k > 1.
+
+## Bench results
+
+### 6 December 2026 · info, data, ERG (Linux Mint laptop, BlueZ)
+
+Run by Daniel from a 2011 MacBook Air on Linux Mint (the PC has no Bluetooth). Files: `20261206_111617_info`,
+`_111707_data`, `_111804_erg` (`.csv` and `.json`), kept by Daniel. Connecting needed `volt_bench.py` to scan
+for the address before connecting (`02480d7`): a bare address failed with "device not found" on BlueZ.
+
+- **Services.** Fitness Machine (0x1826) with Feature, Supported Power Range, Supported Resistance Level
+  Range, Indoor Bike Data, Control Point and Status; also Cycling Power, Cycling Speed and Cadence, Heart
+  Rate, Device Information, Nordic Buttonless DFU (0xFE59) and a vendor service `c4630001-003f-4cec-8994-e489b04d857f`.
+  **No Zwift FC82 or 19CA service**: no native virtual shifting on the V1, as expected.
+- **Features.** Machine `0x00004487`: average speed, cadence, total distance, resistance level, heart rate,
+  power. Target `0x0000E00C`: resistance, power (ERG), indoor bike simulation, wheel circumference, spin-down.
+- **Ranges.** Power 0 to 1000 W, step 1. Resistance level 0 to 100, step 1.
+- **Indoor Bike Data.** 1.03 Hz, with speed, cadence, power, resistance and heart rate (0 with no strap
+  paired to the trainer). Cadence reads 0 for the first few seconds of pedalling. The resistance field
+  stayed at 20 throughout, ERG included.
+- **Control.** Request Control, Start and every Set Target Power (100, 150, 200, 150, 250 W) returned
+  success, with 237 to 300 ms round trips. Status echoed Started (0x04) and Target Power Changed (0x08) with
+  each target. Control rule 1 to 5 hold on the real trainer.
+- **ERG.** At 150 W, once pedalled steadily (67 to 71 rpm), power held 147 to 157 W, median 152 W.
+  The other steps were not pedalled (Daniel rode without cycling shoes), so settle times are unmeasured.
+  Daniel: ERG "seemed to be working at 150 W just fine".
+
+Still to run: `sim` (m_t, grade limits, negative grade) and `shift`, which set the `cc_vshift_t` defaults;
+a full `erg` with steady pedalling, for settle times.
 
 ## Open items
 

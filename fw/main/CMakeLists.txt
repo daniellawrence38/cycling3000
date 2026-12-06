@@ -7,6 +7,10 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 if(DEFINED CC700_FS_EMMC_MODE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FS_EMMC_MODE=${CC700_FS_EMMC_MODE})
 endif()
+# make fw-tonefind builds the bell tone finder with -DCC700_BELL_TONE_FINDER=1 (board_pins.h).
+if(DEFINED CC700_BELL_TONE_FINDER)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BELL_TONE_FINDER=${CC700_BELL_TONE_FINDER})
+endif()
 # LVGL's allocator lives in mem_esp.c (CONFIG_LV_USE_CUSTOM_MALLOC). liblvgl.a is linked after this
 # component and nothing here calls lv_malloc_core, so without this the archive member that defines it
 # might never be pulled in and the link would fail with undefined lv_*_core symbols.

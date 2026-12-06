@@ -1233,3 +1233,34 @@ opens the cadence, speed, power and heart-rate graphs by tap.
 fw-check` or `make fw-build`. The view grows by about 1.8 KB (the three histories); check the core task's
 stack and the snapshot copy time on the unit. Readability in sunlight is Daniel's call.
 
+
+## Trainer session merged, firmware flashed, Volt on the bench, bell tone finder · 6 December 2026
+
+**Merged from the cloud session.** PR #3 (FTMS trainer control, virtual shifting, bell on the stock
+buzzer, Q51), PR #4 (readable ride labels, Plan page, a graph for every metric, Q53 to Q55) and PR #5.
+
+**Main did not build for the unit.** PR #4's `plan_base` (`ui/src/scenarios.c`) copied `p->name` into
+`v->workout_name`; GCC 14 for xtensa fails it with `-Werror=stringop-truncation`. The cloud session had
+no ESP-IDF, and the host compiler does not flag it. Fixed in `cb2ec56` (both take one constant); 50
+sources clean, `app.bin` 1,406,384 bytes (17 %), `make test-c` 25 of 25. A stale
+`build/fw/compile_commands.json` also listed the deleted `screens_hrgraph.c`: `idf.py reconfigure` once.
+
+**Flashed.** Daniel flashed `cb2ec56` to `ota_1` with `tools/fw/flash_app.ps1`. The script's first
+version used `--before no-reset`, copied from BRINGUP step 4's button plan, and timed out: the unit has no
+button entry to download mode (BRINGUP-LOG 2.2), so esptool must reset it over USB-Serial/JTAG
+(`--before default-reset`). Nothing was written by the failed run. `tools/fw/restore_stock.ps1` writes
+the saved `otadata-now.bin` back.
+
+**Bell too quiet** (Q56). The volume is fixed by the nRF; only the tone code can change. `make fw-tonefind`
+builds `build/fw-tonefind/app.bin`, where each ring plays the next code (0 to 27) and shows it on screen.
+The normal build is unchanged (`BELL_TONE_FINDER 0`).
+
+**Volt on the bench** (TRAINER.md, Bench results). From a Linux Mint laptop: FTMS with ERG and SIM, power
+0 to 1000 W, no native virtual shifting; control granted and every target accepted (about 300 ms round
+trips); ERG held 150 W (median 152 W). `volt_bench.py` now scans before connecting (`02480d7`). Still to
+run: `sim` and `shift`. The CC700's own trainer link (NimBLE central for 0x1826) is not written yet.
+
+**Daniel's checks:**
+1. Flash the finder with `tools\fw\flash_app.ps1 -Image build\fw-tonefind\app.bin`, start a ride,
+   press power once a second, and note the loudest codes. Then flash `build\fw\app.bin` back.
+2. `volt_bench.py sim`, then `shift`, in cycling shoes.

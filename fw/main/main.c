@@ -115,6 +115,38 @@ static void touch_dot_create(void)
 }
 #endif
 
+#if BELL_TONE_FINDER
+/* The bell tone finder (board_pins.h, QUESTIONS Q56): a label on LVGL's top layer, so screen changes do
+ * not delete it, naming the code the last ring played. Each ring plays the next code. */
+static lv_obj_t *tone_label;
+static uint8_t tone_next; /* the code the next ring plays */
+
+static void tone_label_create(void)
+{
+    tone_label = lv_label_create(lv_layer_top());
+    lv_obj_set_style_text_font(tone_label, &font_b700_20, 0);
+    lv_obj_set_style_text_color(tone_label, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(tone_label, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(tone_label, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(tone_label, 4, 0);
+    lv_obj_set_clickable(tone_label, false);
+    lv_label_set_text(tone_label, "Tone finder: start a ride, press power");
+    lv_obj_align(tone_label, LV_ALIGN_TOP_MID, 0, 2);
+}
+
+static void tone_finder_ring(void)
+{
+    uint8_t tone = tone_next;
+    int rc = hal_nrf_buzzer(tone);
+    if (rc == 0)
+        tone_next = (uint8_t)((tone + 1u) % FW_NRF_BUZZER_TONES); /* a ring that was not sent repeats */
+    lv_label_set_text_fmt(tone_label, rc == 0 ? "Tone %u of %u (0x%02X)" : "Tone %u of %u (0x%02X) not sent",
+                          (unsigned)tone, (unsigned)(FW_NRF_BUZZER_TONES - 1), (unsigned)tone);
+    lv_obj_align(tone_label, LV_ALIGN_TOP_MID, 0, 2);
+    ESP_LOGI(TAG, "bell finder: tone %u (0x%02x) %s", (unsigned)tone, (unsigned)tone, rc == 0 ? "sent" : "NOT sent");
+}
+#endif
+
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
@@ -235,6 +267,9 @@ static void ui_start(uint32_t now)
     } else {
         ESP_LOGW(TAG, "no touch panel: the UI is button-only");
     }
+#if BELL_TONE_FINDER
+    tone_label_create();
+#endif
     hal_nrf_start();
     hal_gnss_init();
     ui_app_init(cc_fs(), now, &UI_HOOKS);
@@ -387,8 +422,12 @@ static void core_task(void *arg)
                 /* The bell (QUESTIONS Q51): one stock buzzer tone per ring. The core's 1 s cooldown and
                    hal_nrf_buzzer's 300 ms gap bound how often this can transmit. */
                 last_bell_seq = v->bell_seq;
+#if BELL_TONE_FINDER
+                tone_finder_ring();
+#else
                 if (hal_nrf_buzzer(CC_BELL_TONE) != 0)
                     ESP_LOGW(TAG, "bell: buzzer not sent");
+#endif
             }
             apply_backlight();
             if (v->power_off_request && !power_off_sent) {
