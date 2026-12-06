@@ -1264,3 +1264,6 @@ run: `sim` and `shift`. The CC700's own trainer link (NimBLE central for 0x1826)
 1. Flash the finder with `tools\fw\flash_app.ps1 -Image build\fw-tonefind\app.bin`, start a ride,
    press power once a second, and note the loudest codes. Then flash `build\fw\app.bin` back.
 2. `volt_bench.py sim`, then `shift`, in cycling shoes.
+
+**Tone found.** Daniel ran the finder: tone 16 (0x10) is the loudest. `CC_BELL_TONE` is now 0x10 (Q56
+answered); `build/fw/app.bin` rebuilt with it.

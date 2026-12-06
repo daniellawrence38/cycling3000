@@ -25,9 +25,9 @@
 
 /* Bell (Daniel's request, 3 December 2026; QUESTIONS Q51). The stock buzzer tone the bell plays:
  * nRF id 16, e2 01 <tone>, tone < 0x1C (docs/NRF-PROTOCOL.md). Which code sounds most like a bell is
- * not known: 0x18 / 0x19 are the stock key clicks and 0x07 the stock power-off tone, so 0x01 is a
- * first guess to be tried by ear. */
-#define CC_BELL_TONE           0x01
+ * not known: 0x18 / 0x19 are the stock key clicks and 0x07 the stock power-off tone. 0x10 (16) is the
+ * loudest by ear with the tone finder build (Daniel, 6 December 2026, Q56). */
+#define CC_BELL_TONE           0x10
 
 /* Sensors (brief 5.1, spec 10.7) */
 #define CC_POWER_STALE_MS      2000 /* an empty second reuses the previous bin if the last sample is this recent */
