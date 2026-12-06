@@ -96,12 +96,13 @@ static void f_wo_low(ui_model_t *m) { workout_base(m, 214, 3, CC_PILL_LOW, 33); 
 /* Plan (QUESTIONS Q53): "4 x 8 min threshold" at FTP 260, 9 steps, 60 min: a 10 min warm-up ramp, four
    8 min threshold steps with 4 min recoveries between them, a 6 min cool-down ramp. */
 static cc_workout_t plan_wo;
+static const char plan_name[] = "4 x 8 min threshold";
 static void plan_base(ui_model_t *m, int step, uint32_t elapsed)
 {
     ui_model_demo(m);
     cc_workout_t *p = &plan_wo;
     memset(p, 0, sizeof *p);
-    set_str(p->name, sizeof p->name, "4 x 8 min threshold");
+    set_str(p->name, sizeof p->name, plan_name);
     int n = 0;
     p->steps[n++] = (cc_step_t){600, 500, 750, 1, 0, 0, 0, "Warm up"};
     for (int i = 0; i < 4; i++) {
@@ -115,7 +116,7 @@ static void plan_base(ui_model_t *m, int step, uint32_t elapsed)
     v->wo_plan = p;
     v->workout_secs = p->total_secs;
     v->workout_steps = p->nsteps;
-    set_str(v->workout_name, sizeof v->workout_name, p->name);
+    set_str(v->workout_name, sizeof v->workout_name, plan_name); /* not p->name: GCC 14 cannot bound it (stringop-truncation) */
     cc_wo_view_t *w = &v->wo;
     const cc_step_t *s = &p->steps[step];
     w->loaded = 1; w->step = step; w->nsteps = p->nsteps; w->label = s->label;
