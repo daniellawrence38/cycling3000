@@ -11,7 +11,7 @@ PYTHON  ?= python3
 JOBS    ?= $(shell nproc 2>/dev/null || echo 4)
 BUILD   := build
 
-.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots android fw-build fw-export fw-check clean
+.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots android fw-build fw-export fw-tonefind fw-check clean
 
 all: test
 
@@ -78,6 +78,14 @@ fw-export:
 	! grep -n "warning:" build/fw-export.log
 	cp build/fw-export/cc700.bin build/fw-export/app.bin
 	@echo "fw-export: build/fw-export/app.bin built (FS_EMMC_MODE 4). Nothing was flashed."
+
+# The bell tone finder (BELL_TONE_FINDER 1, QUESTIONS Q56): each ring plays the next stock buzzer code and
+# shows it on screen. Otherwise the normal firmware. Never flashes anything.
+fw-tonefind:
+	idf.py -C fw -B build/fw-tonefind -DCC700_BELL_TONE_FINDER=1 app 2>&1 | tee build/fw-tonefind.log
+	! grep -n "warning:" build/fw-tonefind.log
+	cp build/fw-tonefind/cc700.bin build/fw-tonefind/app.bin
+	@echo "fw-tonefind: build/fw-tonefind/app.bin built (BELL_TONE_FINDER 1). Nothing was flashed."
 
 clean:
 	rm -rf $(BUILD) tools/reference/cc700-test-vectors.md

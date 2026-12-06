@@ -258,14 +258,23 @@ void scr_sensors(lv_obj_t *r, const ui_model_t *m)
         ui_chev(ui_row46_sub(r, y, "Heart rate", t, m->focus == i, C_TEXT, v->hr_state == CC_SENS_OK ? C_MUTED : C_YELLOW));
         y += 46; i++;
     }
-    if (!(m->pm_paired && m->hr_paired)) {
+    if (m->trn_paired) {
+        /* Smart trainer (QUESTIONS Q57): no detail screen; OPEN asks to forget it */
+        int ok = v->trainer.linked;
+        snprintf(t, sizeof t, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 %s", m->trn_name, m->trn_id4,
+                 ok ? "Connected" : "Searching\xE2\x80\xA6");
+        ui_row46_sub(r, y, "Smart trainer", t, m->focus == i, C_TEXT, ok ? C_MUTED : C_YELLOW);
+        y += 46; i++;
+    }
+    if (!(m->pm_paired && m->hr_paired) || (m->trn_offer && !m->trn_paired)) {
         lv_obj_t *row = ui_row46(r, y, "", "", m->focus == i, C_TEXT);
         ui_icon(row, &ic_plus_16, 11, 15, C_TEXT);
         ui_text(row, 35, 0, 0, 45, &font_b600_15, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, "Add sensor");
         y += 46;
     }
-    ui_text(r, 11, y + 10, 218, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
-            "Bluetooth sensors only. Paired sensors reconnect automatically when they wake.");
+    if (y + 10 + 32 <= 282) /* no room under four rows */
+        ui_text(r, 11, y + 10, 218, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
+                "Bluetooth sensors only. Paired sensors reconnect automatically when they wake.");
     ui_footer(r, "BACK", FOOT_BACK, "OPEN", FOOT_PLAIN);
 }
 
@@ -285,7 +294,8 @@ void scr_add_sensor(lv_obj_t *r, const ui_model_t *m)
     ui_hline(r, 0, 149, 240, C_DIV);
     for (int i = 0; i < m->n_scan && i < 3; i++) {
         snprintf(t, sizeof t, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s", m->scan[i].name, m->scan[i].id4);
-        lv_obj_t *row = ui_row46(r, 150 + 46 * i, t, m->scan[i].kind == 1 ? "Power meter" : "Heart rate", m->focus == i, C_TEXT);
+        const char *kind = m->scan[i].kind == 1 ? "Power meter" : m->scan[i].kind == 3 ? "Smart trainer" : "Heart rate";
+        lv_obj_t *row = ui_row46(r, 150 + 46 * i, t, kind, m->focus == i, C_TEXT);
         ui_bars(row, 208, 15, m->scan[i].bars);
     }
     ui_footer(r, "BACK", FOOT_BACK, "PAIR", FOOT_PLAIN);
@@ -639,8 +649,9 @@ void scr_confirm(lv_obj_t *r, const ui_model_t *m)
                  m->v.settings.units == CC_UNITS_MI ? "mi" : "km");
     } else if (k == UI_CONFIRM_FORGET_SENSOR) {
         int hr = m->forget_kind == 2; /* the heart-rate screen names its strap "Sensor" (board 22) */
+        int trn = m->forget_kind == 3;
         snprintf(msg, sizeof msg, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s will be removed from this unit. You can pair it again from Sensors.",
-                 hr ? "Sensor" : m->pm_name, hr ? m->hr_id4 : m->pm_id4);
+                 trn ? m->trn_name : hr ? "Sensor" : m->pm_name, trn ? m->trn_id4 : hr ? m->hr_id4 : m->pm_id4);
     } else {
         snprintf(msg, sizeof msg, "The phone must be paired again before it can send workouts or routes, or collect rides.");
     }

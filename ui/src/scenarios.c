@@ -96,12 +96,13 @@ static void f_wo_low(ui_model_t *m) { workout_base(m, 214, 3, CC_PILL_LOW, 33); 
 /* Plan (QUESTIONS Q53): "4 x 8 min threshold" at FTP 260, 9 steps, 60 min: a 10 min warm-up ramp, four
    8 min threshold steps with 4 min recoveries between them, a 6 min cool-down ramp. */
 static cc_workout_t plan_wo;
+static const char plan_name[] = "4 x 8 min threshold";
 static void plan_base(ui_model_t *m, int step, uint32_t elapsed)
 {
     ui_model_demo(m);
     cc_workout_t *p = &plan_wo;
     memset(p, 0, sizeof *p);
-    set_str(p->name, sizeof p->name, "4 x 8 min threshold");
+    set_str(p->name, sizeof p->name, plan_name);
     int n = 0;
     p->steps[n++] = (cc_step_t){600, 500, 750, 1, 0, 0, 0, "Warm up"};
     for (int i = 0; i < 4; i++) {
@@ -115,7 +116,7 @@ static void plan_base(ui_model_t *m, int step, uint32_t elapsed)
     v->wo_plan = p;
     v->workout_secs = p->total_secs;
     v->workout_steps = p->nsteps;
-    set_str(v->workout_name, sizeof v->workout_name, p->name);
+    set_str(v->workout_name, sizeof v->workout_name, plan_name); /* not p->name: GCC 14 cannot bound it (stringop-truncation) */
     cc_wo_view_t *w = &v->wo;
     const cc_step_t *s = &p->steps[step];
     w->loaded = 1; w->step = step; w->nsteps = p->nsteps; w->label = s->label;
@@ -138,6 +139,39 @@ static void f_plan_done(ui_model_t *m)
 {
     plan_base(m, 8, 360);
     m->v.wo.complete = 1; m->v.wo.remaining_s = 0; m->v.wo.has_next = 0;
+}
+
+/* Trainer page (QUESTIONS Q57): Main, Trainer, Climb in the ring */
+static void trainer_base(ui_model_t *m)
+{
+    ui_model_demo(m);
+    cc_view_t *v = &m->v;
+    v->ring_n = 3;
+    v->ring[0] = CC_PAGE_MAIN; v->ring[1] = CC_PAGE_TRAINER; v->ring[2] = CC_PAGE_CLIMB;
+    v->trainer.state = CC_SENS_OK; v->trainer.linked = 1; v->trainer.control = 1;
+    v->trainer.mode = CC_TRAINER_MODE_SIM;
+    v->trainer.gear = 14; v->trainer.n_gears = 24; v->trainer.ratio_x100 = 303;
+    v->trainer.grade_x10 = 12;
+    v->trainer.power_ok = 1; v->trainer.power = 212;
+    v->trainer.cad_ok = 1; v->trainer.cad = 88;
+    v->trainer.speed_ok = 1; v->trainer.speed_mms = 8890;
+}
+static void f_trn_sim(ui_model_t *m) { trainer_base(m); }
+static void f_trn_max(ui_model_t *m)
+{
+    trainer_base(m);
+    m->v.trainer.gear = 24; m->v.trainer.ratio_x100 = 549; m->v.trainer.sat = 1; m->v.trainer.grade_x10 = 160;
+}
+static void f_trn_erg(ui_model_t *m)
+{
+    trainer_base(m);
+    m->v.trainer.mode = CC_TRAINER_MODE_ERG; m->v.trainer.erg_w = 265; m->v.trainer.erg_offset_w = 5;
+}
+static void f_trn_search(ui_model_t *m)
+{
+    trainer_base(m);
+    m->v.trainer.state = CC_SENS_SEARCHING; m->v.trainer.linked = 0; m->v.trainer.control = 0;
+    m->v.trainer.power_ok = m->v.trainer.cad_ok = m->v.trainer.speed_ok = 0;
 }
 
 static void f_climb(ui_model_t *m)
@@ -442,6 +476,10 @@ const ui_scenario_t ui_scenarios[] = {
     {"Plan", "ramp", SCR_PLAN, f_plan_ramp},
     {"Plan", "laststep", SCR_PLAN, f_plan_last},
     {"Plan", "complete", SCR_PLAN, f_plan_done},
+    {"Trainer", "sim", SCR_TRAINER, f_trn_sim},
+    {"Trainer", "max", SCR_TRAINER, f_trn_max},
+    {"Trainer", "erg", SCR_TRAINER, f_trn_erg},
+    {"Trainer", "searching", SCR_TRAINER, f_trn_search},
     {"Climb", "only", SCR_CLIMB, f_climb},
     {"Nav", "ontrack", SCR_NAV, f_nav_on},
     {"Nav", "turn", SCR_NAV, f_nav_turn},

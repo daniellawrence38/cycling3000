@@ -6,10 +6,14 @@
 
 #define UUID_CPS 0x1818
 #define UUID_HRS 0x180D
+#define UUID_FTMS 0x1826
 
 static uint8_t kind_bit_of(uint16_t uuid)
 {
-    return uuid == UUID_CPS ? FW_KIND_BIT(FW_KIND_POWER) : uuid == UUID_HRS ? FW_KIND_BIT(FW_KIND_HR) : 0;
+    return uuid == UUID_CPS    ? FW_KIND_BIT(FW_KIND_POWER)
+           : uuid == UUID_HRS  ? FW_KIND_BIT(FW_KIND_HR)
+           : uuid == UUID_FTMS ? FW_KIND_BIT(FW_KIND_TRAINER)
+                               : 0;
 }
 
 static void copy_name(char *dst, const uint8_t *src, size_t n)
@@ -119,7 +123,7 @@ void fw_scan_expire(fw_scan_list_t *l, uint32_t now_ms, uint32_t max_age_ms)
 
 int fw_name_interesting(const char *name)
 {
-    static const char *const KEY[] = {"CYCPLUS", "H1", "GEOID", "PM500", "PM", "HR", "HEART", "POWER"};
+    static const char *const KEY[] = {"CYCPLUS", "H1", "GEOID", "PM500", "PM", "HR", "HEART", "POWER", "VOLT", "JETBLACK"};
     char up[FW_NAME_MAX + 1];
     size_t n = 0;
     for (; name[n] && n < FW_NAME_MAX; n++)
@@ -176,7 +180,10 @@ void fw_uuid_list(const fw_adv_t *a, char *out, size_t cap)
 int fw_scan_kind(uint8_t kinds, uint8_t want_mask)
 {
     uint8_t k = kinds & want_mask;
-    return k & FW_KIND_BIT(FW_KIND_POWER) ? FW_KIND_POWER : k & FW_KIND_BIT(FW_KIND_HR) ? FW_KIND_HR : 0;
+    return k & FW_KIND_BIT(FW_KIND_TRAINER) ? FW_KIND_TRAINER
+           : k & FW_KIND_BIT(FW_KIND_POWER) ? FW_KIND_POWER
+           : k & FW_KIND_BIT(FW_KIND_HR)    ? FW_KIND_HR
+                                            : 0;
 }
 
 int fw_scan_visible(const fw_scan_list_t *l, uint8_t want_mask, int *idx, int max)

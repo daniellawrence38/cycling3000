@@ -46,7 +46,9 @@ static void test_vshift_neutral_and_limits(void)
     TEST_ASSERT_FALSE(cc_vshift_up(&vs));
     TEST_ASSERT_TRUE(cc_vshift_down(&vs));
 
-    /* k = 1 exactly: grade passes straight through */
+    /* k = 1 exactly and m_t = m_r: grade passes straight through (the default m_t is the bench
+       value, 65 kg, so set it equal here) */
+    vs.m_trainer_kg = vs.m_rider_kg;
     vs.ratios[5] = vs.r_phys; vs.gear = 5;
     cc_vshift_out_t o;
     cc_vshift_compute(&vs, 4.0f, 30.0f, &o);

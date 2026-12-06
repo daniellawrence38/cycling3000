@@ -49,6 +49,7 @@ typedef enum {
     SCR_PROFILE_MENU, /* not a mockup board: Profile with FTP and max heart rate (QUESTIONS Q47) */
     SCR_MAX_HR,       /* not a mockup board: the max heart rate editor, laid out as Profile (FTP) */
     SCR_PLAN,         /* not a mockup board: where you are in the workout (QUESTIONS Q53) */
+    SCR_TRAINER,      /* not a mockup board: the smart trainer's ride page (QUESTIONS Q57) */
     SCR_COUNT
 } ui_screen_id_t;
 
@@ -89,7 +90,11 @@ typedef struct {
     int pm_paired, hr_paired;
     char pm_name[24], pm_id4[8], hr_id4[8];
     ui_scan_item_t scan[4]; int n_scan; int scanning;
-    int forget_kind;             /* the sensor Confirm "forgetsensor" is about: 2 heart rate, else power */
+    int forget_kind;             /* the sensor Confirm "forgetsensor" is about: 2 heart rate, 3 trainer, else power */
+    /* smart trainer (QUESTIONS Q57): trn_offer is 1 where trainers can be paired (the firmware's
+       sensor hooks), so the mockup boards, which have no trainer, are unchanged */
+    int trn_offer, trn_paired;
+    char trn_name[24], trn_id4[8];
     ui_cal_state_t cal;
     int pm_live_w, pm_live_rpm;
     int hr_live, hr_bars;
@@ -214,6 +219,7 @@ void scr_heart_rate(lv_obj_t *r, const ui_model_t *m);
 void scr_phone(lv_obj_t *r, const ui_model_t *m);
 void scr_settings(lv_obj_t *r, const ui_model_t *m);
 void scr_plan(lv_obj_t *r, const ui_model_t *m);     /* workout position (screens_plan.c) */
+void scr_trainer(lv_obj_t *r, const ui_model_t *m);  /* smart trainer page (screens_trainer.c) */
 void scr_graph(lv_obj_t *r, const ui_model_t *m);    /* one metric, last 5 min (screens_graph.c) */
 void scr_profile_menu(lv_obj_t *r, const ui_model_t *m); /* FTP and max HR rows, the heart-rate zones */
 void scr_max_hr(lv_obj_t *r, const ui_model_t *m);       /* max heart rate editor */

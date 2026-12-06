@@ -64,11 +64,16 @@ typedef struct {
     uint32_t crank_event_ms;  /* time of the last new crank event */
     int cad_have;             /* a cadence has been computed */
     int32_t cad;              /* last computed rpm */
+    int cad_direct;           /* cad came from cc_sensors_cadence_direct (a trainer), not crank events */
 } cc_sensors_t;
 
 void cc_sensors_init(cc_sensors_t *s);
 void cc_sensors_power(cc_sensors_t *s, uint32_t now_ms, int32_t watts, int has_crank, uint16_t revs, uint16_t time);
 void cc_sensors_hr(cc_sensors_t *s, uint32_t now_ms, int32_t bpm);
+/* A cadence measured by the source itself (a smart trainer's Indoor Bike Data), sent with a power
+ * sample. It counts as a crank event now, so cadence reads 0 after CC_CADENCE_ZERO_MS without one.
+ * The next sample with crank data starts crank cadence afresh. */
+void cc_sensors_cadence_direct(cc_sensors_t *s, uint32_t now_ms, int32_t rpm);
 /* At each second boundary. */
 void cc_sensors_second(cc_sensors_t *s, uint32_t now_ms);
 /* Cadence now: returns 0 if invalid (power lost or none yet). */

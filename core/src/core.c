@@ -3,6 +3,7 @@
 #include "cc700/core.h"
 #include "cc700/calib.h"
 #include "cc700/bell.h"
+#include "cc700/trainer_ctl.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -22,7 +23,9 @@ typedef struct {
     cc_slots_t prof_slots;
     /* sensors */
     cc_sensors_t sens;
-    cc_sens_state_t fw_state[3];
+    cc_sens_state_t fw_state[4];  /* by kind: 1 power, 2 heart rate, 3 trainer */
+    uint32_t pm_ms, hrs_ms;       /* the last power meter and strap samples */
+    int pm_have, hrs_have;
     int power_alerted;
     /* GNSS */
     hal_gnss_fix_t fix;
@@ -65,6 +68,9 @@ typedef struct {
     uint32_t saved_seq;
     int power_off;
     cc_bell_t bell;               /* QUESTIONS Q51 */
+    cc_tctl_t trn;                /* smart trainer (QUESTIONS Q57) */
+    uint32_t trn_spd_mms, trn_spd_ms;
+    int trn_spd_have;
     uint32_t bell_seq;
     /* buttons */
     struct { int down; uint32_t down_ms; int fired; } btn[CC_BTN_N];
@@ -80,6 +86,8 @@ typedef struct {
 } core_t;
 
 static core_t S;
+static cc_trainer_write_fn g_trn_write; /* outside S: bound by the radio side, kept across cc_init */
+static void *g_trn_ctx;
 static uint32_t hal_now_ms_hint; /* the latest now_ms the core has seen */
 
 /* ------------------------------------------------------------------ helpers */
@@ -223,6 +231,7 @@ int cc_init(hal_fs_t *fs, uint32_t now_ms)
     cc_alerts_init(&S.al);
     cc_nav_init(&S.nav);
     cc_bell_init(&S.bell, NULL);
+    cc_tctl_init(&S.trn, g_trn_write, g_trn_ctx);
     S.battery = -1;
     cc_settings_load(fs, &S.set, &S.slots);
     cc_profile_load(fs, &S.prof, &S.prof_slots);
@@ -291,15 +300,86 @@ void cc_set_tz(int16_t tz_min)
 /* ------------------------------------------------------------------ inputs */
 void cc_on_power_sample(uint32_t now_ms, int32_t watts, int has_crank, uint16_t revs, uint16_t time)
 {
+    S.pm_ms = now_ms;
+    S.pm_have = 1;
     cc_sensors_power(&S.sens, now_ms, watts, has_crank, revs, time);
 }
 
-void cc_on_hr_sample(uint32_t now_ms, int32_t bpm) { cc_sensors_hr(&S.sens, now_ms, bpm); }
+void cc_on_hr_sample(uint32_t now_ms, int32_t bpm)
+{
+    S.hrs_ms = now_ms;
+    S.hrs_have = 1;
+    cc_sensors_hr(&S.sens, now_ms, bpm);
+}
 
 void cc_on_sensor_state(int kind, cc_sens_state_t st)
 {
-    if (kind >= 1 && kind <= 2)
+    if (kind >= 1 && kind <= 3)
         S.fw_state[kind] = st;
+}
+
+/* ------------------------------------------------------------------ smart trainer (Q57) */
+void cc_trainer_bind(cc_trainer_write_fn write, void *ctx)
+{
+    g_trn_write = write;
+    g_trn_ctx = ctx;
+    cc_tctl_bind(&S.trn, write, ctx);
+}
+
+void cc_on_trainer_ready(uint32_t now_ms, const cc_ftms_features_t *feat, const cc_ftms_range_t *power_range)
+{
+    cc_tctl_on_ready(&S.trn, now_ms, feat, power_range);
+}
+
+void cc_on_trainer_lost(void)
+{
+    cc_tctl_on_lost(&S.trn);
+    S.trn_spd_have = 0;
+}
+
+void cc_on_trainer_ibd(uint32_t now_ms, const uint8_t *b, size_t n)
+{
+    cc_ftms_ibd_t part;
+    if (!cc_ftms_parse_ibd(b, n, &part) || !cc_tctl_on_ibd(&S.trn, now_ms, b, n))
+        return;
+    /* Only the fields this notification carried: a trainer may split a record (More Data). */
+    int pm_live = S.pm_have && now_ms - S.pm_ms < CC_TRAINER_DEFER_MS;
+    if (part.has_power && !pm_live) {
+        cc_sensors_power(&S.sens, now_ms, part.power_w, 0, 0, 0);
+        if (part.has_cadence)
+            cc_sensors_cadence_direct(&S.sens, now_ms, part.cadence_x2 / 2);
+    }
+    int hr_live = S.hrs_have && now_ms - S.hrs_ms < CC_TRAINER_DEFER_MS;
+    if (part.has_hr && part.hr_bpm > 0 && !hr_live) /* 0 means no strap paired to the trainer */
+        cc_sensors_hr(&S.sens, now_ms, part.hr_bpm);
+    if (part.has_speed) {
+        S.trn_spd_mms = (uint32_t)(((uint64_t)part.speed_x100_kmh * 25u + 4u) / 9u); /* 0.01 km/h -> mm/s */
+        S.trn_spd_ms = now_ms;
+        S.trn_spd_have = 1;
+    }
+}
+
+void cc_on_trainer_cp(uint32_t now_ms, const uint8_t *b, size_t n) { cc_tctl_on_cp(&S.trn, now_ms, b, n); }
+
+void cc_on_trainer_status(uint32_t now_ms, const uint8_t *b, size_t n) { cc_tctl_on_status(&S.trn, now_ms, b, n); }
+
+static void trainer_inputs(cc_tctl_in_t *in)
+{
+    memset(in, 0, sizeof *in);
+    in->recording = S.state == CC_RS_RECORDING;
+    const cc_wo_view_t *w = &S.eng.view;
+    if (S.wo_loaded && w->loaded && !w->complete && w->hi_w > 0) {
+        in->erg_ok = 1;
+        in->erg_w = (int32_t)cc_floordiv((int64_t)w->lo_w + w->hi_w, 2);
+    }
+    /* Course grade: none indoors yet (a route's grade would need a position along it). */
+}
+
+int cc_cmd_trainer_shift(int dir)
+{
+    cc_tctl_in_t in;
+    trainer_inputs(&in);
+    return cc_tctl_shift(&S.trn, dir, cc_tctl_mode_for(&S.trn, &in) == CC_TRAINER_MODE_ERG);
 }
 
 void cc_on_gnss(uint32_t now_ms, const hal_gnss_fix_t *fix)
@@ -727,13 +807,15 @@ static void second(uint32_t now_ms)
 
     /* GNSS: one entry per second */
     int fix_ok = S.fix_fresh && S.fix.valid;
+    /* Indoors on a trainer (QUESTIONS Q57): with no fix, the trainer's speed is the ride's speed. */
+    int trn_spd = !fix_ok && S.trn_spd_have && S.trn.linked && now_ms - S.trn_spd_ms <= CC_TRAINER_STALE_MS;
     S.spd_head = (S.spd_head + 1) % 3;
-    S.spd_ok[S.spd_head] = (uint8_t)fix_ok;
-    S.spd[S.spd_head] = fix_ok ? (uint32_t)lroundf(S.fix.speed_mps * 1000.0f) : 0;
+    S.spd_ok[S.spd_head] = (uint8_t)(fix_ok || trn_spd);
+    S.spd[S.spd_head] = fix_ok ? (uint32_t)lroundf(S.fix.speed_mps * 1000.0f) : trn_spd ? S.trn_spd_mms : 0;
     S.fix_fresh = 0;
     uint32_t spd = 0;
     int spd_ok = speed3(&spd);
-    if (fix_ok) {
+    if (fix_ok || trn_spd) {
         S.no_fix_s = 0;
         S.gps_lost = 0;
         S.gps_alerted = 0;
@@ -745,7 +827,7 @@ static void second(uint32_t now_ms)
         S.timer_s++;
         S.lap_s++;
         S.elapsed_s++;
-        if (spd_ok && fix_ok && spd >= 500)
+        if (spd_ok && (fix_ok || trn_spd) && spd >= 500)
             S.dist_cm += spd / 10u;
         if (bin_ok) {
             S.psum += (uint64_t)bin;
@@ -913,6 +995,38 @@ static cc_sens_state_t sens_state(int kind, const cc_chan_t *c, uint32_t now_ms)
     return CC_SENS_OK;
 }
 
+static void trainer_view(uint32_t now_ms, cc_view_t *v)
+{
+    const cc_tctl_t *c = &S.trn;
+    int fresh = cc_tctl_fresh(c, now_ms);
+    memset(&v->trainer, 0, sizeof v->trainer);
+    if (!c->linked)
+        v->trainer.state = S.fw_state[3] == CC_SENS_OFF ? CC_SENS_OFF : CC_SENS_SEARCHING;
+    else
+        v->trainer.state = fresh ? CC_SENS_OK : c->ibd_have ? CC_SENS_LOST : CC_SENS_SEARCHING;
+    v->trainer.linked = c->linked;
+    v->trainer.control = c->t.state == CC_TRAINER_READY;
+    v->trainer.mode = c->linked ? (int)c->t.mode : CC_TRAINER_MODE_NONE;
+    v->trainer.gear = c->vs.gear + 1;
+    v->trainer.n_gears = c->vs.n_gears;
+    v->trainer.ratio_x100 = (int32_t)lroundf(cc_vshift_ratio(&c->vs) * 100.0f);
+    if (c->out_ok) {
+        v->trainer.grade_x10 = (int32_t)cc_floordiv((int64_t)c->out.sim.grade_x100 * 2 + 10, 20);
+        v->trainer.sat = c->out.sat_high ? 1 : c->out.sat_low ? -1 : 0;
+    }
+    v->trainer.erg_w = c->erg_w;
+    v->trainer.erg_offset_w = c->vs.erg_offset_w;
+    if (fresh) {
+        v->trainer.power_ok = c->ibd.has_power;
+        v->trainer.power = c->ibd.power_w;
+        v->trainer.cad_ok = c->ibd.has_cadence;
+        v->trainer.cad = c->ibd.cadence_x2 / 2;
+        v->trainer.speed_ok = c->ibd.has_speed;
+        v->trainer.speed_mms = (uint32_t)(((uint64_t)c->ibd.speed_x100_kmh * 25u + 4u) / 9u);
+    }
+    v->trainer.rejected = c->t.rejected;
+}
+
 static void fill_view(uint32_t now_ms)
 {
     cc_view_t *v = &S.v;
@@ -979,6 +1093,7 @@ static void fill_view(uint32_t now_ms)
     cc_nav_view(&S.nav, S.alt.have ? S.alt.ascent : -1.0f, &v->nav);
     v->ring_n = 0;
     v->ring[v->ring_n++] = CC_PAGE_MAIN;
+    if (S.fw_state[3] != CC_SENS_OFF || S.trn.linked) v->ring[v->ring_n++] = CC_PAGE_TRAINER;
     if (S.wo_loaded) {
         v->ring[v->ring_n++] = CC_PAGE_WORKOUT;
         v->ring[v->ring_n++] = CC_PAGE_PLAN;
@@ -1006,6 +1121,7 @@ static void fill_view(uint32_t now_ms)
     v->saved_seq = S.saved_seq;
     v->saved_ride_id = S.summary.ride_id;
     v->bell_seq = S.bell_seq;
+    trainer_view(now_ms, v);
     v->hr_hist = S.hrh;
     memcpy(v->m_hist, S.mh, sizeof v->m_hist);
 }
@@ -1021,6 +1137,11 @@ void cc_tick(uint32_t now_ms)
     }
     buttons_tick(now_ms);
     cc_alerts_tick(&S.al, now_ms);
+    {
+        cc_tctl_in_t in;
+        trainer_inputs(&in);
+        cc_tctl_tick(&S.trn, now_ms, &in);
+    }
     fill_view(now_ms);
 }
 

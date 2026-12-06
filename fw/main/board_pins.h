@@ -145,4 +145,13 @@
 #define FS_EMMC_MODE 2
 #endif
 
+/* Bell tone finder (QUESTIONS Q56). 0 in the normal build: every ring plays CC_BELL_TONE. 1, built
+ * separately by `make fw-tonefind` (build/fw-tonefind/app.bin): every ring plays the next stock buzzer
+ * code, 0 to FW_NRF_BUZZER_TONES - 1 and round again, and shows the code at the top of the screen, so
+ * the loudest one can be picked by ear. Same approved frame as the bell (Q51): one tone per ring, at
+ * most one ring a second. */
+#ifndef BELL_TONE_FINDER
+#define BELL_TONE_FINDER 0
+#endif
+
 #endif

@@ -98,11 +98,49 @@ class Clock:
 # ---------------------------------------------------------------- links
 class BleLink:
     def __init__(self, address: str):
-        from bleak import BleakClient
-        self.client = BleakClient(address, timeout=20.0)
+        self.address = address.strip()
+        self.client = None
 
-    async def connect(self): await self.client.connect()
-    async def disconnect(self): await self.client.disconnect()
+    async def connect(self, search_s: float = 45.0):
+        # Find the trainer by scanning first, then connect to the device that was heard. Passing a bare
+        # address to BleakClient gives up after its own short scan with "device not found" whenever the
+        # Volt is asleep (not pedalled) or still connected to another app, which is easy to hit on Linux.
+        from bleak import BleakClient, BleakScanner
+        want = self.address.upper()
+        seen: dict[str, str] = {}
+
+        def match(dev, adv):
+            uuids = [u.lower() for u in adv.service_uuids]
+            if FTMS in uuids:
+                seen[dev.address] = adv.local_name or dev.name or ""
+            return dev.address.upper() == want
+
+        print(f"  Looking for {self.address} for up to {search_s:.0f} s: keep pedalling so the Volt stays awake.")
+        dev = await BleakScanner.find_device_by_filter(match, timeout=search_s)
+        if dev is None:
+            msg = [f"Trainer {self.address} was not heard in {search_s:.0f} s."]
+            if seen:
+                msg.append("FTMS trainers that were heard: " + ", ".join(f"{a} {n!r}" for a, n in seen.items()))
+                msg.append("If one of those is the Volt, use its address exactly as shown.")
+            else:
+                msg.append("No FTMS trainer was heard at all.")
+            msg.append("Check: pedal while it searches; close Zwift and the JetBlack app; turn off Bluetooth on the "
+                       "phone (the Volt takes one connection); 'bluetoothctl show' says Powered: yes; then run 'scan' again.")
+            raise SystemExit("\n  ".join(msg))
+        self.client = BleakClient(dev, timeout=20.0)
+        for attempt in (1, 2, 3):
+            try:
+                await self.client.connect()
+                print(f"  Connected to {dev.address} {dev.name or ''}")
+                return
+            except Exception as e:  # BlueZ often fails the first connect to a device that just woke up
+                if attempt == 3:
+                    raise SystemExit(f"Found {dev.address} but could not connect after 3 tries: {e}")
+                print(f"  Connect try {attempt} failed ({e}); retrying in 2 s")
+                await asyncio.sleep(2.0)
+    async def disconnect(self):
+        if self.client is not None and self.client.is_connected:
+            await self.client.disconnect()
 
     def services_dump(self) -> list[dict]:
         out = []
@@ -307,8 +345,8 @@ def med(rs, key):
 # ---------------------------------------------------------------- steps
 async def step_scan(args):
     from bleak import BleakScanner
-    print("Scanning 10 s. Wake the Volt by pedalling.\n")
-    found = await BleakScanner.discover(timeout=10.0, return_adv=True)
+    print("Scanning 20 s. Wake the Volt by pedalling.\n")
+    found = await BleakScanner.discover(timeout=20.0, return_adv=True)
     rows = []
     for addr, (dev, adv) in found.items():
         uuids = [u.lower() for u in adv.service_uuids]
@@ -427,7 +465,7 @@ async def step_sim(s: Session, args):
     pb = await sweep(neg, 255, 100, "B")
     out = {"phase_a": pa, "phase_b": pb}
     out.update(analyse_sweep(pa, pb))
-    print(f"\n  Trainer mass (fit 0..8 %): {out.get('m_trainer_kg')} kg  ->  use --m-trainer in 'shift'")
+    print(f"\n  Trainer mass (fit over the rising part of 0..8 %): {out.get('m_trainer_kg')} kg  ->  use --m-trainer in 'shift'")
     print(f"  Ceiling: {out.get('ceiling_note')}")
     print(f"  Negative grade: {out.get('negative_note')}")
     await s.cp(enc_sim(0))
@@ -437,7 +475,14 @@ async def step_sim(s: Session, args):
 def analyse_sweep(pa: list[dict], pb: list[dict]) -> dict:
     out: dict = {}
     ok = [p for p in pa if p["force_n"] is not None]
-    lin = [p for p in ok if 0 <= p["grade"] <= 8]
+    # Fit only the rising part: stop at the first grade whose force does not climb by 3 N, which is where
+    # the brake saturates (Volt 6 Dec 2026: 0..6 % rose ~12 N a step, 8 % fell back, so a 0..8 % fit read
+    # 51 kg and a 2 % ceiling instead of ~65 kg and 6 %).
+    lin = []
+    for p in sorted((p for p in ok if 0 <= p["grade"] <= 8), key=lambda p: p["grade"]):
+        if lin and p["force_n"] < lin[-1]["force_n"] + 3.0:
+            break
+        lin.append(p)
     if len(lin) < 3:
         return {"ceiling_note": "not enough points", "negative_note": "not enough points"}
     xs = [p["grade"] / 100 for p in lin]; ys = [p["force_n"] for p in lin]
@@ -453,7 +498,8 @@ def analyse_sweep(pa: list[dict], pb: list[dict]) -> dict:
         return abs(p["force_n"] - pred) <= max(3.0, 0.1 * abs(pred))
     top = max(p["grade"] for p in ok)
     good = [p["grade"] for p in ok if p["grade"] > 0 and on_line(p)]
-    first_bad = next((p["grade"] for p in sorted(ok, key=lambda p: p["grade"]) if p["grade"] > 8 and not on_line(p)), None)
+    fit_top = lin[-1]["grade"]
+    first_bad = next((p["grade"] for p in sorted(ok, key=lambda p: p["grade"]) if p["grade"] > fit_top and not on_line(p)), None)
     out["ceiling_pct"] = max(good) if good and first_bad is None else (max([g for g in good if g < first_bad], default=None) if first_bad else None)
     out["ceiling_note"] = (f"tracks to {top:.1f} % (highest tested); set --grade-max {top:.0f}" if first_bad is None
                            else f"stops tracking above {out['ceiling_pct']} % (first off-line at {first_bad} %); set --grade-max {out['ceiling_pct']}")

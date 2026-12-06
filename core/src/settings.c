@@ -293,7 +293,7 @@ int cc_bonds_remove(cc_bonds_t *b, uint8_t kind)
 
 int cc_bonds_put(cc_bonds_t *b, const cc_bond_t *e)
 {
-    if (e->kind != 1 && e->kind != 2)
+    if (e->kind < 1 || e->kind > 3) /* 1 power, 2 heart rate, 3 trainer (QUESTIONS Q57) */
         return -1;
     cc_bond_t copy = *e; /* e may point into b */
     copy.name[CC_BOND_NAME] = 0;
