@@ -49,3 +49,6 @@ fw/probe/sdkconfig
 
 # Serial captures land in the working directory by default; keep them out of the root.
 /nrf-capture*.txt
+
+# Volt bench output (tools/trainer_bench/volt_bench.py)
+/tools/trainer_bench/runs/

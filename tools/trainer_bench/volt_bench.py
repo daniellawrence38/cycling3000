@@ -98,11 +98,49 @@ class Clock:
 # ---------------------------------------------------------------- links
 class BleLink:
     def __init__(self, address: str):
-        from bleak import BleakClient
-        self.client = BleakClient(address, timeout=20.0)
+        self.address = address.strip()
+        self.client = None
 
-    async def connect(self): await self.client.connect()
-    async def disconnect(self): await self.client.disconnect()
+    async def connect(self, search_s: float = 45.0):
+        # Find the trainer by scanning first, then connect to the device that was heard. Passing a bare
+        # address to BleakClient gives up after its own short scan with "device not found" whenever the
+        # Volt is asleep (not pedalled) or still connected to another app, which is easy to hit on Linux.
+        from bleak import BleakClient, BleakScanner
+        want = self.address.upper()
+        seen: dict[str, str] = {}
+
+        def match(dev, adv):
+            uuids = [u.lower() for u in adv.service_uuids]
+            if FTMS in uuids:
+                seen[dev.address] = adv.local_name or dev.name or ""
+            return dev.address.upper() == want
+
+        print(f"  Looking for {self.address} for up to {search_s:.0f} s: keep pedalling so the Volt stays awake.")
+        dev = await BleakScanner.find_device_by_filter(match, timeout=search_s)
+        if dev is None:
+            msg = [f"Trainer {self.address} was not heard in {search_s:.0f} s."]
+            if seen:
+                msg.append("FTMS trainers that were heard: " + ", ".join(f"{a} {n!r}" for a, n in seen.items()))
+                msg.append("If one of those is the Volt, use its address exactly as shown.")
+            else:
+                msg.append("No FTMS trainer was heard at all.")
+            msg.append("Check: pedal while it searches; close Zwift and the JetBlack app; turn off Bluetooth on the "
+                       "phone (the Volt takes one connection); 'bluetoothctl show' says Powered: yes; then run 'scan' again.")
+            raise SystemExit("\n  ".join(msg))
+        self.client = BleakClient(dev, timeout=20.0)
+        for attempt in (1, 2, 3):
+            try:
+                await self.client.connect()
+                print(f"  Connected to {dev.address} {dev.name or ''}")
+                return
+            except Exception as e:  # BlueZ often fails the first connect to a device that just woke up
+                if attempt == 3:
+                    raise SystemExit(f"Found {dev.address} but could not connect after 3 tries: {e}")
+                print(f"  Connect try {attempt} failed ({e}); retrying in 2 s")
+                await asyncio.sleep(2.0)
+    async def disconnect(self):
+        if self.client is not None and self.client.is_connected:
+            await self.client.disconnect()
 
     def services_dump(self) -> list[dict]:
         out = []
@@ -307,8 +345,8 @@ def med(rs, key):
 # ---------------------------------------------------------------- steps
 async def step_scan(args):
     from bleak import BleakScanner
-    print("Scanning 10 s. Wake the Volt by pedalling.\n")
-    found = await BleakScanner.discover(timeout=10.0, return_adv=True)
+    print("Scanning 20 s. Wake the Volt by pedalling.\n")
+    found = await BleakScanner.discover(timeout=20.0, return_adv=True)
     rows = []
     for addr, (dev, adv) in found.items():
         uuids = [u.lower() for u in adv.service_uuids]
