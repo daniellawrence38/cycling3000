@@ -125,3 +125,76 @@ product and its sensors would let a platform apply the right rule by itself inst
 would also make the files identifiable in a library full of other devices' rides. Cost: one more
 message definition and a handful of fields. Worth doing before the first upload if it is cheap; the
 decision in Q19 does not depend on it.
+
+### I14 · ANT+ sensors through the nRF, written clean-room from other projects' facts
+I5 asked for the nRF link to be learned so that ANT+ could come later. Two other projects have now
+documented the ANT+ side of that link on a Magene C606: HighwayStar/c606-oss (GPL, so facts only) and
+patrikduksin/cycling (MIT). The nRF is only the radio. The ESP32 opens and closes channels, scans, and
+decodes the 8-byte pages itself, and the exact frames and the traps (a connect within about 6 s of
+power-on kills ANT until a three-button reset, the 5 s status rebroadcast, and so on) are written down in
+`NRF-PROTOCOL.md`, "ANT+ through the nRF (external findings)". Why it might matter: it is the route to
+speed and cadence, heart rate, power meters that speak ANT+ only, radar and shifting, none of which our
+BLE-only `sensors.c` can reach. What it would cost: a channel manager in the HAL, page decoders in
+`core/`, a pairing UI, and a capture session to check every frame on our unit first, since none of it has
+been seen here, and the sources' ANT+ work was on a C606 (c606-oss's CC700 Pro section says ANT+ was not
+yet checked). **Out of v1 scope (rule 4) until Daniel decides.** Any code is to be written from the
+documented facts, never from c606-oss's source. Relates to Q34.
+
+### I15 · Host A-GNSS assistance, delivered by the phone
+The receiver is slow to a first fix from cold. c606-oss documents a host route that avoids the stock
+firmware's own file injection: send the reference time with `$PAIR590`, then one `$PAIR471` ephemeris
+record per acknowledgement, 72-byte records with an XOR check word, into the receiver's RAM only
+(`RE-FINDINGS-2.md` section 8.2). We use no Wi-Fi path on the unit, so the data could reach it only
+through the phone link, as a new message in our own protocol. The assistance data itself comes from a
+vendor (Onelap) service; **whether we use it at all is Daniel's decision**, and nothing here assumes it.
+Why it might matter: a much shorter wait for a first fix on a ride that starts outdoors after a cold
+start. What it would cost: a link message and a chunked transfer, `$PAIR` command handling and
+acknowledgement matching in `hal_gnss_esp.c` (we send no `$PAIR` today), the checksum and validity-window
+checks, and an app-side download, plus an outdoor comparison, since c606-oss itself declines to claim a
+faster fix without one. Out of scope for v1 until Daniel decides. Relates to Q39.
+
+### I16 · Read and write the stock route `.bin` in our app
+cc700-map (MIT) has decoded the stock phone file transfer and the route file's layout: the 128-byte
+header, protobuf sections, zig-zag coordinates and distance in centimetres (`STOCK-APP-FINDINGS.md`, "The
+stock BLE file transfer, as decoded by another project"). Our app talks only to our own firmware. A phone
+reader and sender for stock `route_*.bin` would let the same app also put a GPX route on a stock unit and
+list its routes, which is useful for anyone who owns one, and it exercises our GPX import against a second
+consumer. What it would cost: a route encoder and decoder in Kotlin (the JavaScript is a reference, MIT),
+a second BLE transfer client with its own 247-byte packet limit and retry-under-a-new-name rule for
+`TMP/TEMP_<name>`, and a stock unit to test on. cc700-map was tested on a plain CC700 on V1.414 or V1.415
+only, so none of it is verified on a CC700 Pro. Out of scope for v1 (rule 4).
+
+### I17 · Switch the theme at sunrise and sunset
+Our mockups are dark first on a transflective panel. c606-oss reports that with the backlight forced off,
+a light theme stayed readable under a phone light at a steep angle while the dark theme looked black, on
+a CC700 Pro, judged by eye and not in daylight. Once there is a fix and a date, sunrise and sunset can be
+computed on the unit without any data, which would let the unit switch to a light theme by day and back by
+night, with a daylight palette whose text contrast is at least 4.5:1 (the review suggests another
+project's palette as a starting point). Why it might matter: a transflective panel is at its best in
+sunlight, and a dark theme gives that up. What it would cost: a second set of design tokens (spec
+section 12) and a sunlight test on the unit, a small sunrise and sunset calculation in `core/`, and a rule
+for the cases with no fix (use the last known position). Q55 in `QUESTIONS.md` lists "a light theme for
+daylight" among its options. Out of scope for v1.
+
+### I18 · Gear-change events in the FIT file
+The FIT format has events for front and rear gear changes (the review gives event types 42 and 43;
+confirm against the FIT profile before using them). With electronic shifting data from ANT+ (I14) or Di2,
+each shift could be written as an event, so analysis tools show gear use over a ride. We write no events
+beyond start, stop and laps today. What it would cost: the event message additions in `core/fit.c`, a
+shifting source, and a check on how Strava and Intervals.icu treat the events. It depends on I14 and is
+out of scope for v1.
+
+### I19 · Draw the path actually ridden on the Navigation page
+The Navigation page shows the planned route and dims the part already ridden (spec section 8.3). It does
+not show where the rider really went, so a detour or a wrong turn leaves no mark on the screen, and the
+reroute banner gives only a distance back to the route. Drawing the recorded track as a second thin line
+would show the detour, and the way back to the route, at a glance. What it would cost: the map layer
+would need a bounded ring of recent points (a few hundred, decimated), a draw call per frame on the
+Navigation page, and a decision on its colour and opacity against the route line. Out of scope for v1.
+
+### I20 · Map zoom that follows speed
+The Navigation map uses an automatic scale chosen to fit the route (brief section 6.3). `EXTERNAL-REVIEW.md` lists speed-based zoom
+as a feature, without detail. The obvious design is to zoom out when fast, so the next turns are visible sooner, and in when slow, so a junction
+is readable (the direction is my assumption, not the review's). Why it might matter: a fixed scale is too tight at 40 km/h and too loose at 8. What it would
+cost: a mapping from speed to scale with hysteresis, so the scale does not flutter at a threshold, and a
+rule for how it interacts with the automatic fit. Out of scope for v1.

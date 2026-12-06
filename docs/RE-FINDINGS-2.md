@@ -430,3 +430,93 @@ message `0x15` is still unfound.
 - The AntQueue reader and the per-profile decoding of the 8-byte pages.
 - What the first byte of the id 1 version message (`0x01`, stored at `0x3fca1310[0]`) means.
 - The backlight PWM frequency used by the stock firmware (the LEDC timer configuration was not read).
+
+---
+
+## 8. External findings: GNSS, storage speed, board differences (6 December 2026)
+
+From `docs/EXTERNAL-REVIEW.md`, checked against the cloned sources. **Everything in this section is from
+other people's projects and unverified on our unit.** None of it was run here. Each fact names the
+project, the file and whether its unit was a C606, a C706 or a CC700 Pro. A C606 is a different SKU, so a
+C606 fact is not a CC700 fact. c606-oss (HighwayStar/c606-oss, `docs/HARDWARE.md`, `docs/AGNSS.md`) is
+GPL, so only facts are taken from it. The Rust project (patrikduksin/cycling,
+`devices/c606/research/`) is MIT.
+
+### 8.1 GNSS receiver
+
+| Fact | Source and unit |
+| --- | --- |
+| The receiver is an Airoha **AG3352Q**, firmware `AG3352Q_V3.0.2.AG3352_20230717`, read from its `$PAIR021` banner | c606-oss `HARDWARE.md`, "GNSS receiver"; a C606 (the banner was not read on a CC700). Rust, on the same C606 family, says the part number "remains unconfirmed" and names only the Airoha family (`hardware.md`, "GPS"). Our section 1.1 reached "AG3352 family" from the vendor's code. |
+| UART0 runs at **921600** on the C606 and **115200** on the CC700 Pro. On the CC700 Pro c606-oss found 115200 with an auto-baud probe | c606-oss `HARDWARE.md`, "Geoid CC700 Pro" and the C606 / C706 tables; one CC700 Pro. Our section 1.2 (115200, no baud switch) agrees. |
+| `$PAIRSAT,...` is a proprietary satellite-status sentence **longer than 512 bytes**, about one per epoch, with no binary output. It overflowed the Rust parser's 512-byte line buffer | Rust `hardware.md`, "GPS", issue #134, indoors on a C606. Rust's fix drops a line only when it cannot be a sentence, counts a long `P...` line as `long_proprietary`, and ends a candidate at CR or LF. Our `FW_NMEA_MAX_LINE` is 128, so a `$PAIRSAT` line is always over-long for us; worth checking that an over-long line is dropped cleanly and does not corrupt the next sentence. |
+| The vendor **parks the receiver in RTC mode with `$PAIR650,0`** and wakes it through the nRF (`e2 02 07 00 00 01 00 00`). The first NMEA came about a minute after the flash | c606-oss `HARDWARE.md`, "C706" section; **a C706, not a C606 or CC700**. It lists `$PAIR650` among the commands the driver table carries (`HARDWARE.md`, near line 581). Our section 7 says we do not know what `$PAIR470` and `$PAIR590` do; this adds `$PAIR650,0`. |
+
+### 8.2 Host EPO injection (the Airoha `$PAIR` route)
+
+c606-oss `docs/AGNSS.md`, C606 firmware, behaviour on a C606 with its own firmware. It is a **different
+route** from the one in section 1.6, where the vendor injects a file by the Airoha binary frames
+`0x4B0` / `0x4B1` / `0x4B2`.
+
+- **Time.** `$PAIR590,<year>,<month>,<day>,<hour>,<minute>,<second>*<checksum>` gives the receiver the
+  reference UTC time. The documented example is `$PAIR590,2019,2,10,9,0,58*0B`.
+- **Ephemeris.** `$PAIR471,<system>,<SV>,<W0>,...,<W17>*<checksum>` carries one satellite's record. The
+  system id is 0 for GPS. The SV id and the 18 little-endian words are hexadecimal. The host waits for
+  `$PAIR001,471,0` before sending the next record, and a rejection or timeout aborts the sequence.
+- **The record.** 72 bytes, 18 words: bytes 0 to 2 are hours from the GPS epoch, byte 3 is the satellite
+  id, and the last 32-bit little-endian word is the **XOR of the preceding 17 words**. A set holds 32
+  records, one per GPS satellite.
+- **Where it goes.** Into the receiver's **RAM only**, not its flash. The assistance has to be supplied
+  again after the receiver loses power. A `$PAIR001,590,0` acknowledgement is the success reply for the
+  time command (`DEVELOPMENT.md`).
+- **Where the data comes from.** The vendor's firmware fetches it from **a vendor (Onelap) service**
+  (our own string-table finding is in section 1.1). The host name, the archive layout and how c606-oss reaches it are deliberately not recorded here.
+  **Whether this project should ever use that service is Daniel's decision** (Q39 and `IDEAS.md` I15);
+  nothing here depends on it.
+
+The acknowledgement means only that the receiver accepted the assistance, not that it has a fix, and
+c606-oss itself says not to claim a faster first fix without an outdoor comparison.
+
+### 8.3 eMMC performance (C606)
+
+c606-oss `HARDWARE.md`, "Other peripherals", and the same file's measurements. The unit is a C606 unless
+stated; **no CC700 throughput figure was found in the sources.**
+
+- The vendor runs the SDMMC bus at the 20 MHz default. The eMMC takes **40 MHz high speed** (`SD_FREQ_KHZ`
+  40000 in c606-oss `board.h`), and its `sdcard.c` retries at 20 MHz if the mount fails.
+- Sequential reads through an 8 KB internal buffer: 4.5 MB/s at 20 MHz, 6.9 MB/s at 40 MHz (about 1.5
+  times), CRC-identical over 256 MB read twice and 64 MB written and read back. Writes about 2.1 MB/s.
+  (The review's "1.5 times to 1.8 times on both C606 and CC700" is not in the source: the only figure is
+  this C606 ratio.)
+- **`CONFIG_FATFS_USE_FASTSEEK`.** Without the cluster link map, every backward `fseek` in a 180 MB
+  Mapsforge file walks the FAT chain. A 9-tile view took 2.4 s, and 80 ms with it.
+- **`read()` against `fread()`.** `fread()` reaches FatFs in 128-byte pieces (newlib's stdio buffer on
+  ESP-IDF, or one byte at a time with `_IONBF`) and held the eMMC at about 1.2 MB/s. Reading with `read()`
+  into an 8 KB internal DMA-capable buffer aligned to file sectors took 214 KB from 172 ms to 42 ms.
+- c606-oss's `sdkconfig.defaults` and its `sdkconfig.defaults.cc700pro` both set
+  `CONFIG_SPIRAM_SPEED_80M=y`. Ours does not (`fw/sdkconfig.defaults`), which leaves PSRAM at 40 MHz.
+  Whether 80 MHz is stable on our octal PSRAM is not known from the source.
+
+### 8.4 C606 against CC700 Pro
+
+c606-oss `HARDWARE.md`, "Display", "SoC / software stack" and "Geoid CC700 Pro". The CC700 Pro column is
+read live from one CC700 Pro over JTAG, and our own `fw/main/board_pins.h` agrees with its LCD pins.
+
+| | C606 (V1.711) | CC700 Pro (V1.712) |
+| --- | --- | --- |
+| PSRAM | 2 MB quad, 80 MHz | 8 MB octal, on GPIO 33 to 37 |
+| LCD bus | i80, **16 bits** `{4, 38, 5, 37, 6, 36, 7, 35, 8, 34, 9, 33, 10, 47, 11, 48}` | i80, **8 bits** `{4, 38, 5, 48, 6, 47, 7, 11}` |
+| LCD control | DC 40, WR 3, CS 2, RD 39 (high) | the same |
+| GNSS UART0 | 921600 | 115200 |
+| Partitions | `ota_0` 0x20000 / 0x73A000, `ota_1` 0x760000 | `ota_0` 0x20000 / 0x7D0000, `ota_1` 0x7F0000 / 0x7D0000 (stock `ota_1` empty) |
+| Touch | probes 0x38 first, then 0x5A | the CC700 Pro unit reported a **CST328 at 0x5A** |
+| GPIO 43 and 44 | driven high on one C606 hardware variant | plain outputs driven high |
+| nRF firmware | not stated | 1.8.17 (ours reports 1.704) |
+| eMMC | 4 GB, `004GA1` | `MT3204`, 3.6 GB, one FAT volume with no partition table |
+
+The review's explanation of the Rust project's different C606 LCD pins is the 16-bit bus above, and that GPIO 33 to 37 are the octal PSRAM's on our part. Keep our own verified pin map.
+
+**Touch 0x38.** The C606 image probes **0x38 first**, a FocalTech **FT6336** (c606-oss `HARDWARE.md`,
+"Touch": registers 0xA8, 0xA3 and 0xA6 read back vendor 0x11, chip 0x64 and firmware 0x09; the data read
+is register 0x02 for five bytes, `[count, XH, XL, YH, YL]`), and only then 0x5A. A CC700 revision with that
+part would need a different driver. The boot I2C scan should name 0x38 as an unsupported touch variant.
+c606-oss calls the 0x5A part a Hynitron CST328; we say CST3240 (`BRINGUP-LOG.md`). The review reads the protocol as identical, so only the label differs.

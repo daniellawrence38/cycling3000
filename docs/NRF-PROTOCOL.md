@@ -576,3 +576,141 @@ alternating between 600 and 2000 in room light never causes the stock backlight 
 So `0xE2 0x02` is the power/reset sub-tag (`payload[2] == 0x00` for the whole unit, `0x07` for the
 GNSS receiver), and `0xE2 0x01` is the buzzer. Our firmware sends only `SendPowerOffCmd`
 (`e2 02 00 00 00 00 00 00`, approved in Q38).
+
+---
+
+# ANT+ through the nRF (external findings)
+
+6 December 2026, from `docs/EXTERNAL-REVIEW.md`. **Everything in this section is from other people's
+projects and is unverified on our unit.** None of it was run here, none of it has been seen on our link,
+and our firmware sends no ANT+ frame (ANT+ is out of v1 scope; `IDEAS.md` I14). Each fact says which
+project and file it came from and whether that project's unit was a C606 or a CC700. A C606 is a
+different SKU, so a C606 fact is not a CC700 fact.
+
+| Short name | Project | Licence | Unit | Files used |
+| --- | --- | --- | --- | --- |
+| c606-oss | HighwayStar/c606-oss | GPL-3.0+ | C606 for ANT+ ("verified on hardware"); its CC700 Pro section says ANT+ and BLE sensors were **not yet checked** | `docs/HARDWARE.md` |
+| Rust | patrikduksin/cycling | MIT | C606 | `devices/c606/research/ant.md`, `ant-investigation/05-transmission.md`, `foundation-research.md`, `companion.md` |
+
+c606-oss is GPL, so only facts are taken from it. Any ANT+ code is to be written clean-room from this
+section.
+
+## The shape of it
+
+The nRF is only the ANT radio. The ESP32 opens and closes channels, starts scans and decodes the 8-byte
+data pages itself (c606-oss "ANT+ sensors"; Rust `ant.md` "Scope and ownership"; the two agree). The
+frame and CRC are the ones in "The frame" above. In the table below "kind" and "id" are this document's
+words for the frame's TYPE and CMD bytes, and every payload is 8 bytes, little-endian.
+
+## The messages
+
+| Direction | kind / id | Payload | Meaning | Source |
+| --- | --- | --- | --- | --- |
+| ESP to nRF | 2 / 1 | `17 <devtype> <numLo> <numHi> <trans> 00 19 00` | **Open channel.** `0x19` is the search timeout, 25 s in c606-oss; Rust writes the last two bytes as a 16-bit timeout | c606-oss, Rust |
+| ESP to nRF | 2 / 1 | `17 <devtype> 00 00 00 01 00 00` | **Close channel** | c606-oss, Rust |
+| nRF to ESP | 5 / 1 | `00 00 ...` | Command acknowledgement | c606-oss |
+| nRF to ESP | 4 / 1 | `17 <devtype> <numLo> <numHi> <trans> <status> 00 00` | **Channel status** (Rust calls it a link event). 3 connected, 4 not connected, 5 search timeout | c606-oss, Rust |
+| ESP to nRF | 2 / 16 | `E1 02 00 <Tlo> <Thi> FF 00 00` | **Scan** for T seconds; T = 0 stops it. Rust infers the unit is seconds from the vendor's comparison code | c606-oss, Rust |
+| nRF to ESP | 4 / 16 | `F3 03 <devtype> <numLo> <numHi> <trans> <rssi> <flag>` | **Scan result.** `rssi` is signed. `flag` 0 marks the end of the scan; 1 to 15 reports a sensor (Rust). On the C606 a status 5 then status 4 channel event also marked the end of a scan (c606-oss) | Rust, c606-oss |
+| nRF to ESP | 4 / `<devtype>` | the 8 bytes of one ANT+ page | **Data frame**, one per received page, about 4 Hz. The id is the device type; there is no device number and no channel index | c606-oss, Rust |
+| ESP to nRF | 2 / `<devtype>` | 8 bytes | **Transmit** one page to the sensor of that type, with the id again the device type. The vendor uses it for a Di2 system-information request and for power-meter calibration (`01 AA FF FF FF FF FF FF`) | c606-oss "Electronic shifting"; Rust `05-transmission.md` |
+
+Disagreement to settle on a capture: c606-oss writes the scan result as `F3 03 xx <devtype> <num LE16>
+<trans> <rssi> <flag>`, which is nine bytes and so cannot be an 8-byte payload. The eight-byte form
+above is Rust's; the extra `xx` is probably a slip in c606-oss.
+
+Device types (c606-oss and Rust agree, and `RE-FINDINGS-2.md` section 4 reached the same list from our
+own reading): 11 power, 17 fitness equipment, 34 shifting, 35 light, 40 radar, 120 heart rate, 121 speed
+and cadence, 122 cadence, 123 speed, 128 Shimano Di2 (treated as shifting). Observed pages (c606-oss,
+C606): heart rate page 4 is `00 <previous beat time> <beat time> <count> <bpm>`, with bit 7 of byte 0
+the ANT toggle bit; speed (123) and cadence (122) pages carry `FF FF FF <event time, 1/1024 s, LE>
+<revolutions, LE>`. Paired sensors are in the C606's `/sdcard/CONFIG/sensor_list.json`, and BLE sensors
+use the ESP32's own stack, not the nRF.
+
+## Pitfalls reported on hardware
+
+All from c606-oss, on a C606, unless another source is named.
+
+1. **The nRF re-broadcasts every known channel's status every 5 s.** Status 4 on its own is therefore
+   not a disconnect. A host that reconnects on every status 4 drops the live channel.
+2. **A connect within about 6 s of the power-on command kills ANT.** After our power-on command the nRF
+   tears its channels down and lists them with status 4. A connect in that window is accepted (status 3,
+   pages for a few seconds) and then killed at the nRF's next 5 s tick. Repeated, it left the ANT stack
+   silent until the three-button hardware reset (`BRINGUP.md`, "Before any step"). Connecting about 8 s
+   after boot, after that tick, was stable across any number of ESP resets.
+3. **A close sent at boot has the same effect.** The vendor closes channels only in its re-pairing flow
+   (close, scan, stop scan, open).
+4. **The nRF keeps its channel list across ESP resets**, even while the ESP32 is powered off, and reports
+   it in the 5 s broadcast.
+5. **The device-number high byte is truncated to zero in channel status events**, though scan results
+   carry it correctly. It is the nRF's code at fault (Rust `ant.md`: N22 code at `0x16d02` and `0x1bed2`
+   shifts left before an eight-bit store; seen live with an SR mini). A host matching on the full device
+   number has to restore the high byte from the identity it asked for.
+6. **One peer per device type.** The bridge forwards a device type and eight bytes with no device number
+   or channel index, so a host can select one sensor of each type and cannot tell from a data page which
+   sensor sent it (Rust `ant.md`). Rust runs up to four channels, all of different types.
+7. **A transmit acknowledgement is always positive.** In an offline test of the recovered nRF wrapper
+   with a mocked radio, successful and failed radio returns gave identical positive bridge replies, and
+   TX completion or failure events produced no frame (Rust `05-transmission.md`, "Follow-up"). An FE-C
+   control write therefore cannot be confirmed from the reply, only from a later data page.
+8. Repeating the power-on command every 5 s as a keep-alive was harmless; the vendor sends it only until
+   acknowledged. Scanning needs the live channels closed first (Rust).
+
+## IMU, magnetometer and barometer sub-tags
+
+c606-oss "cmd 0x10 payloads", read from the vendor's maths in C606 V1.711. Id 16, `0xF1`, sub-tag in
+payload byte 1. Nothing here was checked on a CC700.
+
+| Sub-tag | Payload | Reading |
+| --- | --- | --- |
+| `0x00` | `u32 @2`, `u16 @6`, `u8 @8`, `u8 @9` as the vendor stores them | Magnetometer OTP calibration (`SetMagnOtpData`) |
+| `0x01` | 3 x int16 | Accelerometer: value / 32768 x full scale, where full scale is 8 g, or **32 g on the hardware variant that NVS `Res1Page11` flags** |
+| `0x02` | 3 x int16 | **Gyro**: value / 32768 x 2000 degrees per second |
+| `0x03` | int16 @2, u32 @4 | Temperature in 0.01 degrees C and pressure in 0.01 Pa, as above. The vendor feeds them to `44330 x (1 - (p / 1013.25)^0.19)` |
+
+Our capture reads about 1024 counts per g ("Accelerometer" above). That fits the **32 g** full scale
+(32768 / 32 = 1024) and does not fit 8 g (4096 counts per g). So the review's remark that "8 g per 32768
+matches our 1024 counts per g" does not hold; if c606-oss is right, our unit is on the 32 g variant. It
+would be worth confirming against our own NVS `Res1Page11`.
+
+**Barometer identity.** `EXTERNAL-REVIEW.md` records "baro ID register 0x0D = 0x10 or 0x11, so the part is
+probably SPL06-family". **I could not find that in any of the cloned files.** The only part names there are
+Rust's candidates (`spl0601`, `spl06001`, `spa06003`, `hardware.md`, "identity and absolute calibration
+unresolved"). Treat the register claim as unconfirmed.
+
+## Button timing
+
+c606-oss "cmd 0x10 payloads", measured on a C606 by its PoC on 17 September 2026:
+
+| Event | Meaning | Timing |
+| --- | --- | --- |
+| 1 | Short press | one frame, sent on release |
+| 4 | Long press | first frame about **0.5 s** after press-down, then repeated by the nRF about every **250 ms** while held |
+| 5 | Release after a long press | one frame |
+
+Our capture 2 saw event 4 twice 300 ms apart, which is consistent with 250 ms. The vendor firmware also
+synthesises its own value 6 every 300 ms while held (c606-oss; the music-bridge project's stock V1.905
+patch uses the same 1 / 4 / 6 values, `firmware/stock_ride_music_demo.c`). Rust confirms the event codes
+1, 2, 4 and 5 but says explicitly that they do not establish press, hold, repeat or release timing
+(`foundation-research.md`), so the 0.5 s and 250 ms figures rest on c606-oss alone. Q40 stands, with the
+0.5 s first-frame delay now on record.
+
+**Vendor power-off flow** (c606-oss "Hardware reset" paragraph, C606): a long press of key 0 opens
+`_KeyFunc_PowerOffPopUp`; confirming raises `SYS_EVENT_POWER_OFF`, which sends `SendPowerOffCmd`
+(`e2 02 00 00 00 00 00 00`); the nRF then cuts the ESP32's power. **The nRF never powers off from the key
+alone.** This matches `RE-FINDINGS-2.md` section 2.4. Mirroring it (popup, confirm, `SendPowerOffCmd`)
+would remove the race that `PWR_HOLD_HEAD_START_MS` works around (Q41), at the cost of a second press.
+
+## The boot-reason disagreement
+
+The `e2 02` power event's reason byte (payload byte 5):
+
+| Source | 4 | 5 and 6 |
+| --- | --- | --- |
+| c606-oss (`HARDWARE.md`, "cmd 0x10 payloads"; its PoC log labels `@5 = 4` "manual") | manual power-on | charger |
+| This project (`RE-FINDINGS-2.md` section 2.1, read from the vendor's code) | woken by the charger (`DEVICE_OFF_CHARGE`) | switched on by hand |
+| Rust (`foundation-research.md`, C606 observation) | charging start-up | 5 a top-left hold; 6 the other start-up path |
+
+**Ours stands, pending a capture with the charger plugged in.** Two sources agree with it, one of them from
+the vendor's own code; I found no charger test behind c606-oss's labels. Nothing in our
+firmware depends on the label: our power-on test accepts 5 and 6 and the vendor drops the rest.
