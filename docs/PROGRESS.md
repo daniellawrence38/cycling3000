@@ -1267,3 +1267,11 @@ run: `sim` and `shift`. The CC700's own trainer link (NimBLE central for 0x1826)
 
 **Tone found.** Daniel ran the finder: tone 16 (0x10) is the loudest. `CC_BELL_TONE` is now 0x10 (Q56
 answered); `build/fw/app.bin` rebuilt with it.
+
+**Volt sim and shift run** (TRAINER.md). m_t ≈ 65 kg (now the `cc_vshift_init` default), ceiling about
+6 % at 6 to 8 km/h, negative grade honoured to -3 %, shifts settle in a median 1.1 s. `volt_bench.py`'s
+sweep fit now stops where force stops rising; it read 51 kg and a 2 % ceiling before.
+
+**"Turns off after booting"** (Daniel, 6 December): that is the spec 10.1 screen-off timeout, default
+1 minute, only while not recording; the unit stays on and a tap or a power press wakes the screen.
+Setting: screen off (off, 30 s, 1 min, 5 min).

@@ -104,8 +104,27 @@ for the address before connecting (`02480d7`): a bare address failed with "devic
   The other steps were not pedalled (Daniel rode without cycling shoes), so settle times are unmeasured.
   Daniel: ERG "seemed to be working at 150 W just fine".
 
-Still to run: `sim` (m_t, grade limits, negative grade) and `shift`, which set the `cc_vshift_t` defaults;
-a full `erg` with steady pedalling, for settle times.
+### 6 December 2026 · sim, shift
+
+Files: `20261206_130427_sim` and `20261206_131054_shift` (`.csv` and `.json`), kept by Daniel.
+
+- **Trainer mass m_t ≈ 65 kg.** Force rose about 12.5 N per 2 % from 0 to 6 % (6.3, 18.6, 32.1, 44.5 N),
+  intercept 6.2 N. The tool's own summary said 51.2 kg and a 2 % ceiling because its fit took in the 8 %
+  point, already past saturation; `analyse_sweep` now fits only the rising part, and on the same data
+  gives 65.3 kg and a 6 % ceiling. `cc_vshift_init` now defaults `m_trainer_kg` to 65.
+- **Ceiling about 6 % at these speeds.** From 8 to 16 % the force stayed at 44 to 49 N while speed fell to
+  6 to 8 km/h. That may be the brake's low-speed limit rather than a grade limit, so `grade_max_pct` stays
+  16 until a sweep at road speed (a higher gear, 20+ km/h) shows where it really stops.
+- **Negative grade honoured to -3 %.** Load came off as predicted at -1, -2, -3 % (ratios 0.94 to 0.99);
+  -4 % gave the same force as -3 % (ratio 0.74), about 6 N, which looks like the brake's minimum.
+  `grade_min_pct` stays -10 for now (below the floor the trainer simply saturates); easy virtual gears
+  below the floor will all feel the same.
+- **Shift.** 50 x 17, m_t 80 (run before the mass was corrected), 15 shifts up from gear 16 to 22 and back
+  to 14. Power followed each shift; median time to 63 % of the step 1.13 s (0.33 to 4.88 s). Gear 22
+  added nothing (176 to 170 W, at the ceiling).
+
+Still to run: `sim` at road speed for the real ceiling; a full `erg` with steady pedalling, for settle
+times; `shift` again with `--m-trainer 65`.
 
 ## Open items
 

@@ -34,7 +34,7 @@ void cc_vshift_init(cc_vshift_t *vs)
     vs->trim = 1.0f;
     vs->gain = 1.0f;
     vs->m_rider_kg = 80.0f;
-    vs->m_trainer_kg = 80.0f;
+    vs->m_trainer_kg = 65.0f; /* Volt V1 on the bench, 6 Dec 2026 (TRAINER.md, Bench results) */
     vs->crr_x10000 = 40;
     vs->cw_x100 = 51;
     vs->grade_min_pct = -10.0f;
