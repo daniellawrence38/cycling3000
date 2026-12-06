@@ -82,7 +82,7 @@ int cc_max_hr_valid(int32_t v);
 #define CC_BOND_NAME 24
 
 typedef struct {
-    uint8_t kind;       /* 1 power, 2 heart rate */
+    uint8_t kind;       /* 1 power, 2 heart rate, 3 smart trainer (QUESTIONS Q57) */
     uint8_t addr_type;
     uint8_t addr[6];
     char name[CC_BOND_NAME + 1];

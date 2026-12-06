@@ -136,6 +136,12 @@ void cc_sensors_power(cc_sensors_t *s, uint32_t now_ms, int32_t watts, int has_c
     cc_chan_sample(&s->power, now_ms, watts < 0 ? 0 : watts);
     if (!has_crank)
         return;
+    if (s->cad_direct) {
+        /* crank data again after a trainer's cadence: no difference against the trainer's value */
+        s->cad_direct = 0;
+        s->crank_have = 0;
+        s->cad_have = 0;
+    }
     if (s->crank_have) {
         int32_t rpm;
         if (cc_cadence_rpm(s->crank_revs, s->crank_time, revs, time, &rpm)) {
@@ -149,6 +155,15 @@ void cc_sensors_power(cc_sensors_t *s, uint32_t now_ms, int32_t watts, int has_c
     s->crank_have = 1;
     s->crank_revs = revs;
     s->crank_time = time;
+}
+
+void cc_sensors_cadence_direct(cc_sensors_t *s, uint32_t now_ms, int32_t rpm)
+{
+    s->cad_direct = 1;
+    s->crank_have = 1;
+    s->cad_have = 1;
+    s->cad = rpm < 0 ? 0 : rpm;
+    s->crank_event_ms = now_ms;
 }
 
 void cc_sensors_hr(cc_sensors_t *s, uint32_t now_ms, int32_t bpm)

@@ -35,6 +35,10 @@
 #define CC_HR_LOST_MS          5000
 #define CC_CADENCE_ZERO_MS     3000 /* no new crank event for this long: cadence 0 */
 
+/* Smart trainer (docs/TRAINER.md; QUESTIONS Q57). The Volt sends Indoor Bike Data at about 1 Hz. */
+#define CC_TRAINER_STALE_MS    3000 /* trainer data older than this is not used (speed, power, cadence) */
+#define CC_TRAINER_DEFER_MS    3000 /* a power meter or strap heard this recently wins over the trainer */
+
 /* Auto-pause (spec 10.3) in mm/s */
 #define CC_AUTOPAUSE_BELOW_MMS 700
 #define CC_AUTOPAUSE_SECS      5

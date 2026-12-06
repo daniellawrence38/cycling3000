@@ -16,6 +16,7 @@
 #include "cc700/sensors.h"
 #include "cc700/settings.h"
 #include "cc700/store.h"
+#include "cc700/trainer.h"
 #include "cc700/workout.h"
 #include "hal_fs.h"
 #include "hal_gnss.h"
@@ -44,8 +45,10 @@ typedef struct {
 
 /* CC_PAGE_PLAN: where you are in the workout (Daniel's test ride, 5 December 2026; QUESTIONS Q53). It
    follows Workout in the ring and is there only when a workout is loaded. */
-typedef enum { CC_PAGE_MAIN, CC_PAGE_WORKOUT, CC_PAGE_CLIMB, CC_PAGE_NAV, CC_PAGE_PLAN } cc_page_t;
-#define CC_RING_MAX 5
+/* CC_PAGE_TRAINER: the smart trainer's page (docs/TRAINER.md; QUESTIONS Q57). It follows Main and is
+   there only while a trainer is saved or linked. */
+typedef enum { CC_PAGE_MAIN, CC_PAGE_WORKOUT, CC_PAGE_CLIMB, CC_PAGE_NAV, CC_PAGE_PLAN, CC_PAGE_TRAINER } cc_page_t;
+#define CC_RING_MAX 6
 typedef enum { CC_SENS_OFF, CC_SENS_SEARCHING, CC_SENS_OK, CC_SENS_LOST } cc_sens_state_t;
 enum { CC_PM_RESUME, CC_PM_FINISH, CC_PM_DISCARD, CC_PM_N };
 enum { CC_CF_KEEP, CC_CF_DISCARD, CC_CF_N };
@@ -115,6 +118,23 @@ typedef struct {
     /* The last 5 minutes of power, cadence and speed for the metric graphs, indexed by cc_mh_chan_t
        (QUESTIONS Q54; mhist.h). Same rules as hr_hist. */
     cc_mhist_t m_hist[CC_MH_COUNT];
+    /* Smart trainer (QUESTIONS Q57). state: OFF none saved, SEARCHING saved but not linked (or no
+       data yet), OK linked with fresh data, LOST linked but its data stopped. */
+    struct {
+        cc_sens_state_t state;
+        int linked;                   /* GATT set up */
+        int control;                  /* control granted: targets flow */
+        int mode;                     /* cc_trainer_mode_t being sent */
+        int gear, n_gears;            /* virtual gear, 1-based */
+        int32_t ratio_x100;           /* its ratio x 100 */
+        int32_t grade_x10;            /* grade sent in simulation, 0.1 % */
+        int sat;                      /* +1 at the trainer's grade ceiling, -1 at its floor, else 0 */
+        int32_t erg_w, erg_offset_w;  /* ERG target being sent and the rider's trim */
+        int power_ok, cad_ok, speed_ok;
+        int32_t power, cad;           /* W, rpm, as the trainer reports them */
+        uint32_t speed_mms;
+        uint32_t rejected;            /* targets the trainer refused */
+    } trainer;
 } cc_view_t;
 
 int cc_init(hal_fs_t *fs, uint32_t now_ms);
@@ -124,7 +144,22 @@ void cc_tick(uint32_t now_ms);
 void cc_on_button(uint32_t now_ms, cc_btn_t b, int down);
 void cc_on_power_sample(uint32_t now_ms, int32_t watts, int has_crank, uint16_t revs, uint16_t time);
 void cc_on_hr_sample(uint32_t now_ms, int32_t bpm);
-void cc_on_sensor_state(int kind, cc_sens_state_t st); /* kind 1 power, 2 heart rate */
+void cc_on_sensor_state(int kind, cc_sens_state_t st); /* kind 1 power, 2 heart rate, 3 trainer */
+
+/* Smart trainer (FTMS, QUESTIONS Q57). The radio side (fw/main/sensors.c) binds a write-with-response
+ * to the Fitness Machine Control Point, then reports the link and feeds the bytes it receives. The
+ * core runs the control sequencer and the virtual gearbox. While no power meter (or strap) has been
+ * heard for CC_TRAINER_DEFER_MS, the trainer's power and cadence (heart rate) feed the ride; while
+ * there is no GPS fix, its speed gives the ride speed and distance and no GPS-lost alert is raised. */
+void cc_trainer_bind(cc_trainer_write_fn write, void *ctx);
+void cc_on_trainer_ready(uint32_t now_ms, const cc_ftms_features_t *feat, const cc_ftms_range_t *power_range);
+void cc_on_trainer_lost(void);
+void cc_on_trainer_ibd(uint32_t now_ms, const uint8_t *b, size_t n);    /* Indoor Bike Data */
+void cc_on_trainer_cp(uint32_t now_ms, const uint8_t *b, size_t n);     /* control point indication */
+void cc_on_trainer_status(uint32_t now_ms, const uint8_t *b, size_t n); /* Fitness Machine Status */
+/* The rider's shift on the Trainer page: dir > 0 harder, < 0 easier (in ERG: +/- 5 W). Returns 1 if
+ * the gear or offset changed. */
+int cc_cmd_trainer_shift(int dir);
 void cc_on_gnss(uint32_t now_ms, const hal_gnss_fix_t *fix);
 void cc_on_baro(uint32_t now_ms, int32_t pa);
 void cc_on_battery(int pct, int charging);

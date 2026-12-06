@@ -162,7 +162,7 @@ static void test_bonds_one_of_each_kind(void)
     TEST_ASSERT_EQUAL_UINT8(2, b.count);
     TEST_ASSERT_EQUAL_HEX8(0xD1, cc_bonds_find(&b, 1)->addr[0]);
     TEST_ASSERT_EQUAL_UINT(CC_BOND_NAME, strlen(cc_bonds_find(&b, 2)->name)); /* truncated to fit the file */
-    cc_bond_t bad = {3, 0, {0}, "x"};
+    cc_bond_t bad = {4, 0, {0}, "x"}; /* kinds are 1 power, 2 heart rate, 3 trainer */
     TEST_ASSERT_EQUAL_INT(-1, cc_bonds_put(&b, &bad));
     TEST_ASSERT_EQUAL_INT(0, cc_bonds_put(&b, cc_bonds_find(&b, 2))); /* aliasing its own entry */
     TEST_ASSERT_EQUAL_UINT8(2, b.count);
