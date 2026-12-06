@@ -52,3 +52,5 @@ fw/probe/sdkconfig
 
 # Volt bench output (tools/trainer_bench/volt_bench.py)
 /tools/trainer_bench/runs/
+# Phone test output (tools/android/phone_test.ps1)
+/test-runs/
