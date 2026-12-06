@@ -9,12 +9,14 @@
 
 #define FW_KIND_POWER 1 /* Cycling Power, 0x1818 (hal_ble.h HAL_SENSOR_POWER) */
 #define FW_KIND_HR 2    /* Heart Rate, 0x180D (HAL_SENSOR_HR) */
+#define FW_KIND_TRAINER 3 /* Fitness Machine, 0x1826 (HAL_SENSOR_TRAINER; QUESTIONS Q57) */
+#define FW_KIND_ALL 7   /* every kind's bit */
 #define FW_KIND_BIT(k) ((uint8_t)(1u << ((k) - 1)))
 #define FW_NAME_MAX 24  /* same as CC_BOND_NAME */
 
 /* ------------------------------------------------------------------ advertising data */
 typedef struct {
-    uint8_t kinds;               /* FW_KIND_BIT(FW_KIND_POWER) | FW_KIND_BIT(FW_KIND_HR) */
+    uint8_t kinds;               /* FW_KIND_BIT of each of power, heart rate and trainer it lists */
     int has_name;
     char name[FW_NAME_MAX + 1];  /* printable ASCII; anything else becomes '?' */
     uint16_t uuids[8];           /* every 16-bit service UUID listed (0x1816 CSC included), for the log */
@@ -34,7 +36,7 @@ int fw_adv_parse(const uint8_t *d, size_t len, fw_adv_t *out);
 typedef struct {
     uint8_t addr[6];             /* NimBLE order: addr[0] is the least significant byte */
     uint8_t addr_type;
-    uint8_t kinds;               /* 0 until a payload from it names 0x1818 or 0x180D */
+    uint8_t kinds;               /* 0 until a payload from it names 0x1818, 0x180D or 0x1826 */
     int8_t rssi;
     char name[FW_NAME_MAX + 1];  /* empty if none heard yet */
     uint32_t first_ms, seen_ms;
@@ -59,13 +61,15 @@ void fw_scan_expire(fw_scan_list_t *l, uint32_t now_ms, uint32_t max_age_ms);
  * sensor, a device with no name heard yet, or a name that looks like a sensor (fw_name_interesting).
  * Marks the entry so the next report of the same kind returns 0. Call after fw_scan_report. */
 int fw_scan_should_dump(fw_scan_ent_t *e, int is_scan_rsp);
-/* Case-insensitive: CYCPLUS, H1, GEOID, PM500, PM, HR, HEART, POWER. */
+/* Case-insensitive: CYCPLUS, H1, GEOID, PM500, PM, HR, HEART, POWER, VOLT, JETBLACK. */
 int fw_name_interesting(const char *name);
 /* Lower-case hex of b, cut to fit cap (always terminated). Returns the characters written. */
 int fw_hex(const uint8_t *b, size_t n, char *out, size_t cap);
 /* The UUIDs of an advertisement as "1818,180a", cut to fit cap (always terminated). */
 void fw_uuid_list(const fw_adv_t *a, char *out, size_t cap);
-/* The kind an entry offers among the wanted kinds (power first), 0 if none. */
+/* The kind an entry offers among the wanted kinds, 0 if none. A trainer comes first: trainers such as
+ * the Volt also list Cycling Power, and the trainer link carries power anyway. Then power, then heart
+ * rate. */
 int fw_scan_kind(uint8_t kinds, uint8_t want_mask);
 /* Indexes of the sensors offering a wanted kind, in the order they were first heard (a row never
  * moves under the rider's finger as signal strengths change). Returns how many, at most max. */

@@ -250,6 +250,9 @@ static void fill_model(void)
             m->pm_paired = U.hooks.sensor_saved(1, m->pm_name, (int)sizeof m->pm_name, m->pm_id4,
                                                 (int)sizeof m->pm_id4, NULL);
             m->hr_paired = U.hooks.sensor_saved(2, NULL, 0, m->hr_id4, (int)sizeof m->hr_id4, &m->hr_bars);
+            m->trn_offer = 1;
+            m->trn_paired = U.hooks.sensor_saved(3, m->trn_name, (int)sizeof m->trn_name, m->trn_id4,
+                                                 (int)sizeof m->trn_id4, NULL);
         } else {
             m->pm_paired = v->power_state != CC_SENS_OFF;
             m->hr_paired = v->hr_state != CC_SENS_OFF;
@@ -293,6 +296,7 @@ ui_screen_id_t ui_app_visible(void)
         cc_page_t p = v->ring[U.m.page];
         if (p == CC_PAGE_WORKOUT) return SCR_WORKOUT;
         if (p == CC_PAGE_PLAN) return SCR_PLAN;
+        if (p == CC_PAGE_TRAINER) return SCR_TRAINER;
         if (p == CC_PAGE_CLIMB) return SCR_CLIMB;
         if (p == CC_PAGE_NAV) {
             if (!v->nav.have_pos) { U.m.empty = UI_EMPTY_GPSWAIT; return SCR_EMPTY; }
@@ -372,6 +376,21 @@ void ui_app_render(void)
 }
 
 /* ------------------------------------------------------------------ actions */
+/* Sensors rows in drawing order (scr_sensors): power meter, heart rate and trainer if paired, then Add
+   sensor if any kind is missing. Fills each row's index (-1 if absent); returns the row count. */
+static int sensor_rows(const ui_model_t *m, int *pm, int *hr, int *trn)
+{
+    int n = 0, a = -1, b = -1, c = -1;
+    if (m->pm_paired) a = n++;
+    if (m->hr_paired) b = n++;
+    if (m->trn_paired) c = n++;
+    if (!(m->pm_paired && m->hr_paired) || (m->trn_offer && !m->trn_paired)) n++;
+    if (pm) *pm = a;
+    if (hr) *hr = b;
+    if (trn) *trn = c;
+    return n;
+}
+
 static int list_len(ui_screen_id_t s)
 {
     switch (s) {
@@ -380,7 +399,7 @@ static int list_len(ui_screen_id_t s)
     case SCR_ROUTES: return U.m.n_routes;
     case SCR_HISTORY: return U.m.n_rides;
     case SCR_SETTINGS: return 6;
-    case SCR_SENSORS: return 2 + !(U.m.pm_paired && U.m.hr_paired);
+    case SCR_SENSORS: return sensor_rows(&U.m, NULL, NULL, NULL);
     case SCR_ADD_SENSOR: return U.m.n_scan;
     case SCR_PROFILE: case SCR_MAX_HR: return 5;
     case SCR_PROFILE_MENU: return 2;
@@ -485,11 +504,11 @@ static void activate(void)
     case SCR_SENSORS: {
         /* Rows in drawing order (scr_sensors): power meter if paired, heart rate if paired, then
            Add sensor if either is missing. */
-        int f = m->focus;
-        int pm_row = m->pm_paired ? 0 : -1;
-        int hr_row = m->hr_paired ? (m->pm_paired ? 1 : 0) : -1;
+        int f = m->focus, pm_row, hr_row, trn_row;
+        sensor_rows(m, &pm_row, &hr_row, &trn_row);
         if (f == pm_row) push(SCR_POWER_METER);
         else if (f == hr_row) push(SCR_HEART_RATE);
+        else if (f == trn_row) { m->forget_kind = 3; open_confirm(UI_CONFIRM_FORGET_SENSOR); }
         else {
             push(SCR_ADD_SENSOR);
             m->scanning = 1;
@@ -501,6 +520,7 @@ static void activate(void)
         if (m->focus < m->n_scan) {
             if (U.hooks.sensor_pair) U.hooks.sensor_pair(&m->scan[m->focus]); /* saved once subscribed */
             else if (m->scan[m->focus].kind == 1) m->pm_paired = 1;
+            else if (m->scan[m->focus].kind == 3) m->trn_paired = 1;
             else m->hr_paired = 1;
             pop();
         }
@@ -577,10 +597,13 @@ static void activate(void)
                 m->phone = UI_PHONE_NOT_PAIRED;
                 cc_on_phone(0);
             } else {
-                int kind = U.depth >= 2 && U.stack[U.depth - 2] == SCR_POWER_METER ? 1 : 2;
+                /* the trainer's Confirm opens straight from Sensors (no detail screen): one pop */
+                int kind = m->forget_kind == 3 ? 3 : U.depth >= 2 && U.stack[U.depth - 2] == SCR_POWER_METER ? 1 : 2;
                 if (U.has_hooks && U.hooks.sensor_forget) U.hooks.sensor_forget(kind);
                 if (kind == 1) m->pm_paired = 0;
+                else if (kind == 3) m->trn_paired = 0;
                 else m->hr_paired = 0;
+                if (kind == 3) { m->forget_kind = 0; pop(); break; }
             }
             pop();
             pop();
@@ -725,6 +748,12 @@ static void tap_xy(int16_t x, int16_t y)
            a double tap anywhere rings the bell (QUESTIONS Q51). The second tap of a double tap puts the
            graph back as it was before the first, so ringing on a metric does not leave its graph open.
            Swipes still do nothing (ui_app_touch). */
+        /* The Trainer page (QUESTIONS Q57): the left half shifts easier, the right half harder. Its taps
+           never count towards a double-tap bell, which two quick shifts would otherwise ring. */
+        if (!U.graph && ui_app_visible() == SCR_TRAINER) {
+            if (y >= 22) cc_cmd_trainer_shift(x < 120 ? -1 : +1);
+            return;
+        }
         if (cc_cmd_bell_tap(U.now, x, y)) {
             U.graph = U.graph_before_tap;
             U.m.graph = U.graph_metric_before_tap;

@@ -1,5 +1,9 @@
 /* sensors.c: the sensor manager (brief 4, 5.1, 5.11; spec 6 screens 9, 10, 11, 22; spec 10.7): the BLE
- * central half of hal_ble.h. One power meter (Cycling Power, 0x1818) and one heart-rate strap (0x180D).
+ * central half of hal_ble.h. One power meter (Cycling Power, 0x1818), one heart-rate strap (0x180D) and
+ * one smart trainer (Fitness Machine, 0x1826; QUESTIONS Q57). For the trainer the GATT sequence goes on
+ * after the Indoor Bike Data subscribe: Control Point indications, Fitness Machine Status
+ * notifications, then Feature and Supported Power Range reads; the core runs the control sequencer
+ * (cc_on_trainer_*) and writes the control point through trn_write.
  *
  * Two sides:
  *  - NimBLE callbacks run in the host task. They run the GATT sequence on their own (service, then
@@ -26,6 +30,7 @@
 #include "cc700/calib.h"
 #include "cc700/core.h"
 #include "cc700/settings.h"
+#include "cc700/ftms.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -47,6 +52,13 @@ static const char *TAG = "sensors";
 #define UUID_HRS 0x180D
 #define UUID_HR_MEAS 0x2A37
 #define UUID_CCCD 0x2902
+#define UUID_FTMS CC_FTMS_UUID_SERVICE
+#define UUID_FTMS_FEATURE CC_FTMS_UUID_FEATURE
+#define UUID_FTMS_IBD CC_FTMS_UUID_INDOOR_BIKE_DATA
+#define UUID_FTMS_PRANGE CC_FTMS_UUID_POWER_RANGE
+#define UUID_FTMS_CP CC_FTMS_UUID_CONTROL_POINT
+#define UUID_FTMS_STATUS CC_FTMS_UUID_STATUS
+#define NK 4 /* slots and links indexed by kind 1..3 */
 
 #define CONNECT_TIMEOUT_MS 10000 /* one attempt; then the spec 10.7 backoff */
 #define PAIR_TRIES 3             /* a new sensor that cannot be set up this often is not saved */
@@ -59,12 +71,13 @@ static const struct ble_gap_conn_params CONN_PARAMS = {
     .supervision_timeout = 400, .min_ce_len = 0, .max_ce_len = 0,
 };
 
-static const char *const KIND_NAME[3] = {"?", "power meter", "heart rate"};
+static const char *const KIND_NAME[NK] = {"?", "power meter", "heart rate", "trainer"};
 
 /* ------------------------------------------------------------------ host task side */
 typedef enum {
     EV_POWER, EV_HR, EV_CAL_METER, EV_CAL_IND, EV_CAL_WRITE_FAILED,
     EV_CONNECTED, EV_CONNECT_FAILED, EV_SUBSCRIBED, EV_DISCONNECTED, EV_SYNC,
+    EV_TRN_READY, EV_TRN_IBD, EV_TRN_CP, EV_TRN_STATUS,
 } ev_kind_t;
 typedef struct {
     ev_kind_t kind;
@@ -77,6 +90,11 @@ typedef struct {
     int has_cp, connected;
     uint8_t ind[8];
     uint8_t ind_len;
+    uint8_t raw[32];         /* trainer notifications and indications, as received */
+    uint8_t raw_len;
+    cc_ftms_features_t feat; /* EV_TRN_READY */
+    cc_ftms_range_t prange;
+    int has_prange;
 } sens_ev_t;
 
 #define MAX_CHRS 16
@@ -87,10 +105,16 @@ typedef struct {
     uint16_t meas_cccd, ctrl_cccd;  /* 0 until found */
     uint16_t chr_vals[MAX_CHRS];    /* every characteristic value handle in the service */
     int n_chrs;
+    /* trainer only: Fitness Machine Status, Supported Power Range, the set-up step, what was read */
+    uint16_t status, status_cccd, prange;
+    int step;
+    cc_ftms_features_t feat;
+    cc_ftms_range_t pr;
+    int has_pr;
 } link_t;
 
 static QueueHandle_t q;
-static link_t L[3]; /* indexed by hal_sensor_kind_t (1 power, 2 heart rate); host task only */
+static link_t L[NK]; /* indexed by hal_sensor_kind_t (1 power, 2 heart rate, 3 trainer); host task only */
 static SemaphoreHandle_t scan_lock;
 static fw_scan_list_t scan_list; /* under scan_lock */
 
@@ -108,7 +132,7 @@ static void post_simple(ev_kind_t kind, int sensor, int status)
 
 static int kind_of(uint16_t conn)
 {
-    for (int k = 1; k <= 2; k++)
+    for (int k = 1; k < NK; k++)
         if (L[k].conn == conn && conn != BLE_HS_CONN_HANDLE_NONE)
             return k;
     return 0;
@@ -146,6 +170,82 @@ static int on_feature(uint16_t conn, const struct ble_gatt_error *err, struct bl
     return 0;
 }
 
+/* Trainer set-up after the Indoor Bike Data subscribe, one GATT step at a time (Q57). */
+static void trn_next(uint16_t conn);
+
+static int on_trn_step(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)arg;
+    if (kind_of(conn) != HAL_SENSOR_TRAINER)
+        return 0;
+    link_t *p = &L[HAL_SENSOR_TRAINER];
+    int done = p->step - 1; /* the step that just finished */
+    uint8_t b[16];
+    uint16_t n = 0;
+    int got = err->status == 0 && attr && ble_hs_mbuf_to_flat(attr->om, b, sizeof b, &n) == 0;
+    switch (done) {
+    case 0:
+        if (err->status != 0) {
+            drop_link(HAL_SENSOR_TRAINER, conn, "control point indications refused", err->status);
+            return 0;
+        }
+        ESP_LOGW(TAG, "trainer: control point indications on (0x%04x)", p->ctrl);
+        break;
+    case 1:
+        ESP_LOGW(TAG, "trainer: status notifications %s", err->status == 0 ? "on" : "refused (carrying on)");
+        break;
+    case 2:
+        if (got && cc_ftms_parse_features(b, n, &p->feat))
+            ESP_LOGW(TAG, "trainer: features machine 0x%08" PRIx32 ", target 0x%08" PRIx32, p->feat.machine,
+                     p->feat.target);
+        else
+            ESP_LOGW(TAG, "trainer: feature read failed (status %d); offering ERG and simulation", err->status);
+        break;
+    case 3:
+        p->has_pr = got && cc_ftms_parse_range(b, n, &p->pr);
+        if (p->has_pr)
+            ESP_LOGW(TAG, "trainer: power range %d to %d W", p->pr.min, p->pr.max);
+        else
+            ESP_LOGW(TAG, "trainer: power range read failed (status %d)", err->status);
+        break;
+    default:
+        break;
+    }
+    trn_next(conn);
+    return 0;
+}
+
+static void trn_next(uint16_t conn)
+{
+    link_t *p = &L[HAL_SENSOR_TRAINER];
+    int rc = 0;
+    for (;;) {
+        int st = p->step++;
+        if (st == 0) {
+            rc = write_cccd(conn, p->ctrl_cccd ? p->ctrl_cccd : (uint16_t)(p->ctrl + 1), 0x0002, on_trn_step);
+        } else if (st == 1) {
+            if (!p->status) continue;
+            rc = write_cccd(conn, p->status_cccd ? p->status_cccd : (uint16_t)(p->status + 1), 0x0001, on_trn_step);
+        } else if (st == 2) {
+            if (!p->feature) continue;
+            rc = ble_gattc_read(conn, p->feature, on_trn_step, NULL);
+        } else if (st == 3) {
+            if (!p->prange) continue;
+            rc = ble_gattc_read(conn, p->prange, on_trn_step, NULL);
+        } else {
+            ESP_LOGW(TAG, "trainer: set up; handing control to the core");
+            post_simple(EV_SUBSCRIBED, HAL_SENSOR_TRAINER, 0);
+            sens_ev_t e = {.kind = EV_TRN_READY, .sensor = HAL_SENSOR_TRAINER, .at_ms = hal_clock_monotonic_ms(),
+                           .feat = p->feat, .prange = p->pr, .has_prange = p->has_pr};
+            post(&e);
+            return;
+        }
+        break;
+    }
+    if (rc != 0)
+        drop_link(HAL_SENSOR_TRAINER, conn, "trainer set-up could not continue", rc);
+}
+
 static int on_subscribe(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
 {
     (void)attr; (void)arg;
@@ -158,6 +258,11 @@ static int on_subscribe(uint16_t conn, const struct ble_gatt_error *err, struct 
     }
     ESP_LOGW(TAG, "%s: subscribe ok, notifications on (measurement 0x%04x, CCCD 0x%04x)", KIND_NAME[k],
              L[k].meas, L[k].meas_cccd);
+    if (k == HAL_SENSOR_TRAINER) {
+        L[k].step = 0;
+        trn_next(conn); /* EV_SUBSCRIBED once the whole set-up is done */
+        return 0;
+    }
     post_simple(EV_SUBSCRIBED, k, 0);
     if (k == HAL_SENSOR_POWER) {
         if (L[k].feature && ble_gattc_read(conn, L[k].feature, on_feature, NULL) == 0)
@@ -181,6 +286,7 @@ static int on_dsc(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_
             uint16_t owner = fw_dsc_owner(L[k].chr_vals, L[k].n_chrs, dsc->handle);
             if (owner && owner == L[k].meas && !L[k].meas_cccd) L[k].meas_cccd = dsc->handle;
             if (owner && owner == L[k].ctrl && !L[k].ctrl_cccd) L[k].ctrl_cccd = dsc->handle;
+            if (owner && owner == L[k].status && !L[k].status_cccd) L[k].status_cccd = dsc->handle;
         }
         return 0;
     }
@@ -210,6 +316,13 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct 
             L[k].meas = chr->val_handle;
         if (k == HAL_SENSOR_POWER && u == UUID_CP_FEATURE) L[k].feature = chr->val_handle;
         if (k == HAL_SENSOR_POWER && u == UUID_CP_CTRL) L[k].ctrl = chr->val_handle;
+        if (k == HAL_SENSOR_TRAINER) {
+            if (u == UUID_FTMS_IBD) L[k].meas = chr->val_handle;
+            if (u == UUID_FTMS_FEATURE) L[k].feature = chr->val_handle;
+            if (u == UUID_FTMS_CP) L[k].ctrl = chr->val_handle;
+            if (u == UUID_FTMS_STATUS) L[k].status = chr->val_handle;
+            if (u == UUID_FTMS_PRANGE) L[k].prange = chr->val_handle;
+        }
         return 0;
     }
     ESP_LOGW(TAG, "%s: characteristics (status %d): %d found, measurement 0x%04x, feature 0x%04x, control 0x%04x",
@@ -217,6 +330,10 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct 
              L[k].ctrl);
     if (!L[k].meas) {
         drop_link(k, conn, "discover failed: no measurement characteristic", err->status);
+        return 0;
+    }
+    if (k == HAL_SENSOR_TRAINER && !L[k].ctrl) {
+        drop_link(k, conn, "discover failed: no fitness machine control point", err->status);
         return 0;
     }
     int rc = ble_gattc_disc_all_dscs(conn, L[k].svc_start, L[k].svc_end, on_dsc, NULL);
@@ -237,7 +354,10 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err, const struct 
         return 0;
     }
     if (!L[k].svc_start) {
-        drop_link(k, conn, k == HAL_SENSOR_POWER ? "discover failed: no service 0x1818" : "discover failed: no service 0x180D",
+        drop_link(k, conn,
+                  k == HAL_SENSOR_POWER ? "discover failed: no service 0x1818"
+                  : k == HAL_SENSOR_HR  ? "discover failed: no service 0x180D"
+                                        : "discover failed: no service 0x1826",
                   err->status);
         return 0;
     }
@@ -261,7 +381,7 @@ static int central_event(struct ble_gap_event *ev, void *arg)
         L[k].conn = ev->connect.conn_handle;
         post_simple(EV_CONNECTED, k, 0);
         {
-            ble_uuid16_t u = BLE_UUID16_INIT(k == HAL_SENSOR_POWER ? UUID_CPS : UUID_HRS);
+            ble_uuid16_t u = BLE_UUID16_INIT(k == HAL_SENSOR_POWER ? UUID_CPS : k == HAL_SENSOR_HR ? UUID_HRS : UUID_FTMS);
             int rc = ble_gattc_disc_svc_by_uuid(L[k].conn, &u.u, on_svc, NULL);
             if (rc != 0)
                 drop_link(k, L[k].conn, "service discovery could not start", rc);
@@ -286,7 +406,15 @@ static int central_event(struct ble_gap_event *ev, void *arg)
         if (ble_hs_mbuf_to_flat(ev->notify_rx.om, b, sizeof b, &n) != 0)
             return 0;
         sens_ev_t e = {.at_ms = hal_clock_monotonic_ms(), .sensor = k};
-        if (k == HAL_SENSOR_POWER && ev->notify_rx.attr_handle == L[k].ctrl && ev->notify_rx.indication) {
+        if (k == HAL_SENSOR_TRAINER) {
+            uint16_t h = ev->notify_rx.attr_handle;
+            e.kind = h == L[k].meas ? EV_TRN_IBD : h == L[k].ctrl ? EV_TRN_CP : h == L[k].status ? EV_TRN_STATUS : EV_SYNC;
+            if (e.kind == EV_SYNC)
+                return 0; /* not one we subscribed to */
+            e.raw_len = (uint8_t)(n < sizeof e.raw ? n : sizeof e.raw);
+            memcpy(e.raw, b, e.raw_len);
+            post(&e);
+        } else if (k == HAL_SENSOR_POWER && ev->notify_rx.attr_handle == L[k].ctrl && ev->notify_rx.indication) {
             e.kind = EV_CAL_IND;
             e.ind_len = (uint8_t)(n < sizeof e.ind ? n : sizeof e.ind);
             memcpy(e.ind, b, e.ind_len);
@@ -355,9 +483,10 @@ static int disc_event(struct ble_gap_event *ev, void *arg)
     if (announce) {
         char s[18];
         fw_addr_str(snap.addr, s);
-        ESP_LOGW(TAG, "found %s (type %u): %s%s%s, rssi %d, name \"%s\"", s, snap.addr_type,
-                 snap.kinds & FW_KIND_BIT(FW_KIND_POWER) ? "power meter" : "",
-                 snap.kinds == 3 ? " + " : "", snap.kinds & FW_KIND_BIT(FW_KIND_HR) ? "heart rate" : "",
+        ESP_LOGW(TAG, "found %s (type %u): kinds%s%s%s, rssi %d, name \"%s\"", s, snap.addr_type,
+                 snap.kinds & FW_KIND_BIT(FW_KIND_POWER) ? " power-meter" : "",
+                 snap.kinds & FW_KIND_BIT(FW_KIND_HR) ? " heart-rate" : "",
+                 snap.kinds & FW_KIND_BIT(FW_KIND_TRAINER) ? " trainer" : "",
                  snap.rssi, snap.name[0] ? snap.name : "(none yet)");
     }
     return 0;
@@ -379,7 +508,7 @@ typedef struct {
     int rssi;           /* of the live connection, 0 unknown */
 } slot_t;
 
-static slot_t S[3];
+static slot_t S[NK];
 static cc_bonds_t bonds;
 static cc_slots_t bond_slots;
 static int bonds_loaded;
@@ -435,7 +564,7 @@ static void load_bonds(uint32_t now)
     bonds_loaded = 1;
     int got = cc_bonds_load(fs, &bonds, &bond_slots);
     ESP_LOGW(TAG, "config/sensors: %s, %d saved", got ? "loaded" : "none valid", bonds.count);
-    for (int k = 1; k <= 2; k++) {
+    for (int k = 1; k < NK; k++) {
         const cc_bond_t *b = cc_bonds_find(&bonds, (uint8_t)k);
         if (!b)
             continue;
@@ -452,7 +581,7 @@ static void load_bonds(uint32_t now)
 static void on_event(const sens_ev_t *e, uint32_t now)
 {
     int k = e->sensor;
-    slot_t *s = &S[k >= 1 && k <= 2 ? k : 0];
+    slot_t *s = &S[k >= 1 && k < NK ? k : 0];
     switch (e->kind) {
     case EV_POWER:
         if (!s->have) break; /* forgotten while its link closes */
@@ -467,6 +596,22 @@ static void on_event(const sens_ev_t *e, uint32_t now)
         s->have_sample = 1;
         cc_on_sensor_state(2, CC_SENS_OK);
         cc_on_hr_sample(e->at_ms, e->bpm);
+        break;
+    case EV_TRN_READY:
+        if (!s->have) break;
+        cc_on_trainer_ready(now, &e->feat, e->has_prange ? &e->prange : NULL);
+        break;
+    case EV_TRN_IBD:
+        if (!s->have) break;
+        s->last_sample_ms = e->at_ms;
+        s->have_sample = 1;
+        cc_on_trainer_ibd(e->at_ms, e->raw, e->raw_len);
+        break;
+    case EV_TRN_CP:
+        if (s->have) cc_on_trainer_cp(now, e->raw, e->raw_len);
+        break;
+    case EV_TRN_STATUS:
+        if (s->have) cc_on_trainer_status(now, e->raw, e->raw_len);
         break;
     case EV_CAL_METER: cc_calibration_meter(e->connected, e->features, e->has_cp); break;
     case EV_CAL_IND: cc_calibration_indication(now, e->ind, e->ind_len); break;
@@ -515,6 +660,8 @@ static void on_event(const sens_ev_t *e, uint32_t now)
     case EV_DISCONNECTED:
         if (connecting == k)
             connecting = 0;
+        if (k == HAL_SENSOR_TRAINER)
+            cc_on_trainer_lost();
         if (!s->have) {
             ESP_LOGW(TAG, "%s: disconnected (reason 0x%x); forgotten, not reconnecting", KIND_NAME[k], e->status);
             break;
@@ -527,7 +674,8 @@ static void on_event(const sens_ev_t *e, uint32_t now)
         connecting = 0;
         cancel_sent = 0;
         scan_running = 0;
-        for (int i = 1; i <= 2; i++)
+        cc_on_trainer_lost();
+        for (int i = 1; i < NK; i++)
             if (S[i].have) {
                 S[i].st = SL_WAIT;
                 S[i].due_ms = now;
@@ -542,7 +690,7 @@ static void manage_scan(uint32_t now)
     if (scan_running && !active) {
         int n = 0, idx[FW_SCAN_MAX];
         xSemaphoreTake(scan_lock, portMAX_DELAY);
-        n = fw_scan_visible(&scan_list, 3, idx, FW_SCAN_MAX);
+        n = fw_scan_visible(&scan_list, FW_KIND_ALL, idx, FW_SCAN_MAX);
         xSemaphoreGive(scan_lock);
         ESP_LOGW(TAG, "scan stop: %d sensor(s) in the list", n);
         scan_running = 0;
@@ -576,7 +724,7 @@ static void manage_scan(uint32_t now)
         rc = ble_gap_disc(own, BLE_HS_FOREVER, &p, disc_event, NULL);
     if (rc == 0) {
         scan_running = 1;
-        ESP_LOGW(TAG, "scan start: active, 50 ms of every 100 ms, for 0x1818 and 0x180D");
+        ESP_LOGW(TAG, "scan start: active, 50 ms of every 100 ms, for 0x1818, 0x180D and 0x1826");
     } else {
         scan_retry_ms = now + 1000;
         ESP_LOGW(TAG, "scan start failed (%d); retrying in 1 s", rc);
@@ -588,7 +736,7 @@ static void manage_connects(uint32_t now)
     if (scan_wanted || scan_running || connecting || ble_gap_disc_active() || ble_gap_conn_active())
         return;
     int pick = 0;
-    for (int k = 1; k <= 2; k++) {
+    for (int k = 1; k < NK; k++) {
         slot_t *s = &S[k];
         if (!s->have || s->st != SL_WAIT || (int32_t)(now - s->due_ms) < 0)
             continue;
@@ -613,7 +761,7 @@ void hal_ble_scan(int on) { fw_sensors_scan(on); }
 
 int hal_ble_connect(hal_sensor_kind_t kind, const uint8_t addr[6], uint8_t addr_type)
 {
-    if (kind != HAL_SENSOR_POWER && kind != HAL_SENSOR_HR)
+    if (kind < HAL_SENSOR_POWER || kind > HAL_SENSOR_TRAINER)
         return -1;
     ble_addr_t a = {.type = addr_type};
     memcpy(a.val, addr, 6);
@@ -628,7 +776,7 @@ int hal_ble_connect(hal_sensor_kind_t kind, const uint8_t addr[6], uint8_t addr_
 
 void hal_ble_disconnect(hal_sensor_kind_t kind)
 {
-    if ((kind == HAL_SENSOR_POWER || kind == HAL_SENSOR_HR) && L[kind].conn != BLE_HS_CONN_HANDLE_NONE)
+    if (kind >= HAL_SENSOR_POWER && kind <= HAL_SENSOR_TRAINER && L[kind].conn != BLE_HS_CONN_HANDLE_NONE)
         ble_gap_terminate(L[kind].conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
@@ -650,7 +798,7 @@ int fw_sensors_scan_list(ui_scan_item_t *out, int max)
     if (!scan_lock || max <= 0)
         return 0;
     uint8_t want = 0;
-    for (int k = 1; k <= 2; k++)
+    for (int k = 1; k < NK; k++)
         if (!S[k].have)
             want |= FW_KIND_BIT(k); /* one of each: a kind already paired is not offered (spec 6, 9) */
     int idx[FW_SCAN_MAX];
@@ -659,9 +807,18 @@ int fw_sensors_scan_list(ui_scan_item_t *out, int max)
     xSemaphoreTake(scan_lock, portMAX_DELAY);
     fw_scan_expire(&scan_list, hal_clock_monotonic_ms(), FW_SCAN_AGE_MS);
     int n = fw_scan_visible(&scan_list, want, idx, max);
+    int kept = 0;
     for (int i = 0; i < n; i++) {
         const fw_scan_ent_t *e = &scan_list.e[idx[i]];
-        ui_scan_item_t *it = &out[i];
+        /* A device already saved as another kind is not offered again: the Volt lists Cycling Power
+           too, and once saved as the trainer it must not come back as a power meter (Q57). */
+        int saved = 0;
+        for (int k = 1; k < NK; k++)
+            if (S[k].have && memcmp(S[k].id.addr, e->addr, 6) == 0)
+                saved = 1;
+        if (saved)
+            continue;
+        ui_scan_item_t *it = &out[kept++];
         memset(it, 0, sizeof *it);
         snprintf(it->name, sizeof it->name, "%s", e->name[0] ? e->name : "Sensor");
         fw_addr_id4(e->addr, it->id4);
@@ -671,13 +828,13 @@ int fw_sensors_scan_list(ui_scan_item_t *out, int max)
         it->addr_type = e->addr_type;
     }
     xSemaphoreGive(scan_lock);
-    return n;
+    return kept;
 }
 
 void fw_sensors_pair(const ui_scan_item_t *it)
 {
     int k = it->kind;
-    if (k != 1 && k != 2)
+    if (k < 1 || k >= NK)
         return;
     if (S[k].have) {
         ESP_LOGW(TAG, "pair refused: a %s is already saved; forget it first", KIND_NAME[k]);
@@ -701,7 +858,7 @@ void fw_sensors_pair(const ui_scan_item_t *it)
 
 void fw_sensors_forget(int kind)
 {
-    if (kind != 1 && kind != 2)
+    if (kind < 1 || kind >= NK)
         return;
     slot_t *s = &S[kind];
     ESP_LOGW(TAG, "forget %s %s", KIND_NAME[kind], s->have ? addr_s(&s->id) : "(none)");
@@ -712,6 +869,8 @@ void fw_sensors_forget(int kind)
     hal_ble_disconnect((hal_sensor_kind_t)kind);
     if (kind == HAL_SENSOR_POWER)
         cc_calibration_meter(0, 0, 0);
+    if (kind == HAL_SENSOR_TRAINER)
+        cc_on_trainer_lost();
     if (cc_bonds_remove(&bonds, (uint8_t)kind))
         save_bonds("forgotten");
     core_state(kind);
@@ -719,7 +878,7 @@ void fw_sensors_forget(int kind)
 
 int fw_sensors_saved(int kind, char *name, int name_cap, char *id4, int id4_cap, int *bars)
 {
-    if (kind != 1 && kind != 2)
+    if (kind < 1 || kind >= NK)
         return 0;
     const slot_t *s = &S[kind];
     if (name && name_cap > 0)
@@ -735,14 +894,39 @@ int fw_sensors_saved(int kind, char *name, int name_cap, char *id4, int id4_cap,
     return s->have;
 }
 
+/* ------------------------------------------------------------------ trainer control point */
+static int on_trn_write(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)conn; (void)attr; (void)arg;
+    if (err->status != 0)
+        ESP_LOGW(TAG, "trainer: control point write failed (status %d); the core retries", err->status);
+    return 0;
+}
+
+/* The core's write-with-response to the Fitness Machine Control Point (cc_trainer_bind). Runs in the
+   core task; reads the link's handles as the calibration write below does. The answer comes back as
+   an indication (EV_TRN_CP); a lost one is the sequencer's timeout. */
+static int trn_write(void *ctx, const uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    const link_t *p = &L[HAL_SENSOR_TRAINER];
+    if (p->conn == BLE_HS_CONN_HANDLE_NONE || !p->ctrl)
+        return -1;
+    int rc = ble_gattc_write_flat(p->conn, p->ctrl, buf, (uint16_t)len, on_trn_write, NULL);
+    if (rc != 0)
+        ESP_LOGW(TAG, "trainer: control point write 0x%02x could not start (%d)", buf[0], rc);
+    return rc == 0 ? 0 : -1;
+}
+
 /* ------------------------------------------------------------------ start, tick, status */
 void fw_sensors_start(void)
 {
+    cc_trainer_bind(trn_write, NULL);
     if (!q)
         q = fw_queue_create_psram(64, sizeof(sens_ev_t)); /* host task to core task only; PSRAM if any */
     if (!scan_lock)
         scan_lock = xSemaphoreCreateMutex();
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < NK; k++)
         L[k].conn = BLE_HS_CONN_HANDLE_NONE;
     post_simple(EV_SYNC, 0, 0);
 }
@@ -762,7 +946,7 @@ void fw_sensors_tick(uint32_t now_ms)
         /* Signal bars for the heart-rate screen (board 22), once a second. */
         if ((int32_t)(now_ms - rssi_next_ms) >= 0) {
             rssi_next_ms = now_ms + 1000;
-            for (int k = 1; k <= 2; k++) {
+            for (int k = 1; k < NK; k++) {
                 int8_t r = 0;
                 if (S[k].st == SL_UP && L[k].conn != BLE_HS_CONN_HANDLE_NONE && ble_gap_conn_rssi(L[k].conn, &r) == 0)
                     S[k].rssi = r;
@@ -785,9 +969,9 @@ void fw_sensors_status_log(const char *when)
     static const char *const CORE[] = {"off", "searching", "ok", "lost"};
     const cc_view_t *v = cc_view();
     uint32_t now = hal_clock_monotonic_ms();
-    for (int k = 1; k <= 2; k++) {
+    for (int k = 1; k < NK; k++) {
         const slot_t *s = &S[k];
-        unsigned cs = (unsigned)(k == 1 ? v->power_state : v->hr_state);
+        unsigned cs = (unsigned)(k == 1 ? v->power_state : k == 2 ? v->hr_state : v->trainer.state);
         const char *core = cs < 4 ? CORE[cs] : "?";
         if (!s->have) {
             ESP_LOGW(TAG, "status %s: %s none saved (core %s)", when, KIND_NAME[k], core);
@@ -805,6 +989,10 @@ void fw_sensors_status_log(const char *when)
                  KIND_NAME[k], addr_s(&s->id), s->id.name, s->pairing ? "pairing, " : "", SLOT_STATE[s->st], due,
                  s->failures, core, age, s->rssi);
     }
+    if (S[HAL_SENSOR_TRAINER].have)
+        ESP_LOGW(TAG, "status %s: trainer control %s, mode %d, gear %d/%d, grade %" PRId32 " (0.1 %%), erg %" PRId32
+                 " W, rejected %" PRIu32, when, v->trainer.control ? "granted" : "not granted", v->trainer.mode,
+                 v->trainer.gear, v->trainer.n_gears, v->trainer.grade_x10, v->trainer.erg_w, v->trainer.rejected);
     ESP_LOGW(TAG, "status %s: scan %s, connect in flight %s, phone %s", when, scan_running ? "on" : "off",
              connecting ? KIND_NAME[connecting] : "none", fw_link_connected() ? "connected" : "not connected");
 }

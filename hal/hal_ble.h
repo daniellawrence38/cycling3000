@@ -16,7 +16,7 @@ int hal_ble_bonded(void);
 
 /* Central (sensors): scan and connect are driven by the firmware's sensor manager, which calls the
  * core's cc_on_power_sample, cc_on_hr_sample and cc_on_sensor_state. */
-typedef enum { HAL_SENSOR_POWER = 1, HAL_SENSOR_HR = 2 } hal_sensor_kind_t;
+typedef enum { HAL_SENSOR_POWER = 1, HAL_SENSOR_HR = 2, HAL_SENSOR_TRAINER = 3 } hal_sensor_kind_t;
 void hal_ble_scan(int on);
 int hal_ble_connect(hal_sensor_kind_t kind, const uint8_t addr[6], uint8_t addr_type);
 void hal_ble_disconnect(hal_sensor_kind_t kind);

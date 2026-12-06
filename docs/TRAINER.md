@@ -10,8 +10,11 @@ Version 0.1 · 3 December 2026 · enhancement to spec 0.5 (out of v1 scope there
 | Control sequencer (Request Control → Start → targets; one write in flight; coalescing; SIM rate limit with urgent bypass for shifts; timeout/retry; re-request on Control Lost, Reset or "not permitted"; keep-alive; power clamp) | `trainer.h`, `trainer.c` | Host-tested with a scripted fake |
 | Virtual-shift gearbox (24 gears, grade scaling, trainer-mass correction, gain, trim, saturation, ERG offset) | `vshift.h`, `vshift.c` | Host-tested; cross-checked against the Python port |
 | Bell trigger (power short press, double tap, shared cooldown, scroll suppression) and tone pattern | `bell.h`, `bell.c`, `hal/hal_sound.h` | Host-tested. No sound backend yet |
-| Bench program for the Volt (laptop, BLE) | `tools/trainer_bench/volt_bench.py`, `vshift.py` | Run against the real Volt on 6 December 2026 (info, data, ERG): see Bench results. `sim` and `shift` not yet run |
+| Bench program for the Volt (laptop, BLE) | `tools/trainer_bench/volt_bench.py`, `vshift.py` | Run against the real Volt on 6 December 2026 (info, data, ERG, sim, shift): see Bench results |
 | Bell audio | `tools/bell/bell.wav` (16 kHz sample for phone or I2S), `bell_piezo_preview.wav` | Generated |
+| Trainer controller (ERG from the workout step, simulation through the virtual gear otherwise; shifts and mode changes urgent) and its place in the ride (trainer power, cadence and speed when no power meter or fix) | `trainer_ctl.h`, `trainer_ctl.c`, `core.c` (`cc_on_trainer_*`, `cc_cmd_trainer_shift`, `view.trainer`) | Host-tested (`test_trainer_ctl`). Not run on the unit (Q57) |
+| Firmware link: pairing as a third sensor kind, GATT set-up, control point writes | `fw/main/sensors.c`, `sens_logic.c` | Compiles; not run on the unit |
+| Trainer page (gear or ERG target, trainer readings, touch shifting) | `ui/src/screens_trainer.c`, `ui_app.c` | Lint-clean in four scenarios (`Trainer:sim/max/erg/searching`) |
 
 Build and test: `make test-c` (the three new tests are `test_ftms`, `test_trainer`, `test_vshift_bell`). The bench tool's analysis is covered by `tools/tests/test_trainer_bench.py` (mock trainer, no BLE).
 
@@ -45,7 +48,17 @@ The gear table is 24 ratios from 0.75 to 5.49 (Zwift-style spacing). The CC700 s
 
 The behaviour to expect at 80 kg, flat road, 50×17: easy gears ask for −1 to −8% (so the Volt must honour negative grade), and top gears ask for more than 16% above about 25 km/h (saturation in a sprint, which is expected).
 
-### Buttons on the Trainer page (proposal)
+### On the unit (built 6 December 2026, Q57)
+
+1. Close Zwift and the JetBlack app (the Volt takes one connection). Menu → Sensors → Add sensor, pedal
+   to wake the Volt, select it ("Smart trainer"). It is saved once set up and reconnects by itself.
+2. Start a ride. Press the left button to reach the Trainer page (after Main). Tap the left half to
+   shift easier, the right half harder. With a workout loaded, the trainer runs ERG at each step's
+   target; taps then trim it by 5 W.
+3. With no power meter on the bike, the ride records the trainer's power and cadence; indoors with no
+   GPS, its speed and distance.
+
+### Buttons on the Trainer page (proposal; touch built instead, Q50)
 
 In SIM mode: bottom-left short = easier, bottom-right short = harder. In ERG mode the same presses are −5 / +5 W. Holds keep their riding meanings (hold left = previous page, hold right 1 s = pause). Laps move to the pause menu while on the Trainer page. This needs a spec change (spec 4) and Daniel's decision.
 

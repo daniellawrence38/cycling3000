@@ -146,6 +146,16 @@ static void test_kind_bars_ids(void)
     TEST_ASSERT_EQUAL_INT(FW_KIND_POWER, fw_scan_kind(3, 3));
     TEST_ASSERT_EQUAL_INT(FW_KIND_HR, fw_scan_kind(3, FW_KIND_BIT(FW_KIND_HR)));
     TEST_ASSERT_EQUAL_INT(0, fw_scan_kind(FW_KIND_BIT(FW_KIND_POWER), FW_KIND_BIT(FW_KIND_HR)));
+    /* a trainer that also lists Cycling Power pairs as a trainer while one is wanted (Q57) */
+    TEST_ASSERT_EQUAL_INT(FW_KIND_TRAINER, fw_scan_kind(FW_KIND_BIT(FW_KIND_TRAINER) | 1, FW_KIND_ALL));
+    TEST_ASSERT_EQUAL_INT(FW_KIND_POWER, fw_scan_kind(FW_KIND_BIT(FW_KIND_TRAINER) | 1, 3));
+    {
+        static const uint8_t volt[] = {0x02, 0x01, 0x06, 0x05, 0x03, 0x26, 0x18, 0x18, 0x18};
+        fw_adv_t va;
+        TEST_ASSERT_EQUAL_INT(0, fw_adv_parse(volt, sizeof volt, &va));
+        TEST_ASSERT_EQUAL_HEX8(FW_KIND_BIT(FW_KIND_TRAINER) | FW_KIND_BIT(FW_KIND_POWER), va.kinds);
+        TEST_ASSERT_TRUE(fw_name_interesting("Volt 1234"));
+    }
     TEST_ASSERT_EQUAL_INT(4, fw_rssi_bars(-60));
     TEST_ASSERT_EQUAL_INT(3, fw_rssi_bars(-61));
     TEST_ASSERT_EQUAL_INT(3, fw_rssi_bars(-70));

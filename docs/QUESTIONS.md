@@ -665,7 +665,7 @@ Default used: as built, above.
 Why it matters: new phone features, two new outside services and a wider location permission.
 Answer:
 
-### Q49 · smart trainer (Daniel's request) · open
+### Q49 · smart trainer (Daniel's request) · answered 6 December 2026
 Question: On 3 December 2026 Daniel asked to integrate his JetBlack Volt (V1) trainer, with virtual
 shifting. Trainers, ERG and virtual shifting are outside spec 0.5; his request authorises them. Brief 4
 says "do not put BLE central logic in core". `core/src/trainer.c` (the FTMS control-point sequencer) is
@@ -674,7 +674,9 @@ sensor manager in `fw/` would still own scanning, connecting, discovery and GATT
 Options: core (as built); `fw/`.
 Default used: core. Nothing in `fw/` calls it yet.
 Why it matters: a deviation from brief 4's split. Design and bench plan in `docs/TRAINER.md`.
-Answer:
+Answer: Daniel asked on 6 December 2026 for the trainer function in the firmware, merged to main. Built
+as the default said: protocol state in core (`trainer_ctl.c` on top of `trainer.c`), radio calls in
+`fw/main/sensors.c`. See Q57.
 
 ### Q50 · trainer page buttons · open
 Question: On a Trainer page in SIM mode: bottom-left short = easier gear, bottom-right short = harder;
@@ -683,7 +685,10 @@ move to the pause menu while that page shows. This changes spec 4's riding table
 Options: as proposed; a Zwift Click as the shifter instead (one more BLE link); shifting by touch.
 Default used: none built. The gearbox API (`cc_vshift_up/down`, `cc_vshift_erg_up/down`) is ready; no
 page, board or button mapping exists yet.
-Answer:
+Answer: not answered by Daniel. Built on 6 December 2026 with the option that changes nothing in spec 4:
+**shifting by touch** on the Trainer page (left half easier or −5 W, right half harder or +5 W). The
+buttons keep their riding meanings, so the page is left with the left button as any other. The
+proposed button mapping can still replace or join it (Q57).
 
 ### Q51 · bell, and the nRF buzzer · answered 3 December 2026
 Question: Daniel asked for a bell, for example a double tap on the screen. Built in core
@@ -713,12 +718,15 @@ Answer: Daniel approved the buzzer frame on 3 December 2026 ("approve", for Q51)
 Not verified: never run on the unit; the firmware files were not compiled in this session (no ESP-IDF
 here): run `make fw-build` or `make fw-check` before flashing.
 
-### Q52 · virtual shifting defaults · open
+### Q52 · virtual shifting defaults · answered in part 6 December 2026
 Question: `cc_vshift_init` uses placeholders: rider + bike 80 kg, trainer-assumed mass 80 kg, grade
 limits −10 % to +16 %, real gear 50×17, gain 1.0. The trainer mass and grade limits come from the bench
 `sim` step (`tools/trainer_bench/volt_bench.py`), which has only run against its mock.
 Default used: the placeholders. Update after Daniel's bench run.
-Answer:
+Answer: Daniel's bench run on 6 December 2026 (TRAINER.md, Bench results) gave m_t ≈ 65 kg, now the
+default. Grade limits stay −10 % to +16 % (the Volt saturates on its own; its ceiling at road speed is
+not measured yet). Rider + bike 80 kg, 50×17 and gain 1.0 remain placeholders: there is no setting for
+them on the unit yet (Q57).
 
 ### Q53 · workout position page (Daniel's test ride) · answered 5 December 2026
 Question: After his test ride on 5 December 2026 Daniel asked for "a screen when riding that shows where you
@@ -775,6 +783,35 @@ Why it matters: the bell is a warning device; a beeper too quiet to hear is wors
 Answer: Daniel ran the finder on the unit on 6 December 2026: tone 16 (0x10) is the loudest.
 `CC_BELL_TONE` is now 0x10. If it is still not loud enough on the road, the next step is two or three
 strikes per ring.
+
+### Q57 · the smart trainer in the firmware (Daniel's request) · open
+Question: Daniel asked on 6 December 2026 to build the trainer function into the firmware and merge it.
+What was built, and the choices made without him:
+- **Pairing.** The trainer is a third sensor kind (`HAL_SENSOR_TRAINER`, bond kind 3, `config/sensors`):
+  Add sensor lists devices advertising Fitness Machine (0x1826) as "Smart trainer". A device that also
+  lists Cycling Power (the Volt does) is offered as the trainer while no trainer is saved. Sensors shows
+  it as a row; OPEN on it asks to forget it (no detail screen). NimBLE now allows four connections
+  (phone, power meter, heart rate, trainer).
+- **Link.** `fw/main/sensors.c`: service 0x1826; subscribe Indoor Bike Data (0x2AD2), then Control Point
+  (0x2AD9) indications, Status (0x2ADA) notifications, read Feature (0x2ACC) and Supported Power Range
+  (0x2AD8); then the core's sequencer takes control (Request Control, Start). A trainer whose feature
+  read fails is offered both modes.
+- **What it is asked.** ERG at the middle of the workout step's power range while a workout is loaded
+  and the ride is recording; otherwise simulation at 0 % through the virtual gear (free ride), also
+  before the ride starts and while paused. A route's grade is not used indoors (no position along the
+  route without GPS).
+- **Ride data.** While no power meter has been heard for 3 s, the trainer's power and cadence are the
+  ride's (and its heart rate, if a strap is paired to the trainer and none to the unit). While there is
+  no GPS fix, the trainer's speed gives the ride speed and distance, and no GPS-lost alert is raised.
+- **Trainer page** (ring after Main, while a trainer is saved): gear, ratio and grade sent (MAX or MIN
+  at the limits), or the ERG target and trim; the trainer's power, cadence and speed; two touch zones
+  (Q50). Its taps never ring the bell; the power button still does.
+- **Not done:** settings for rider weight, real gear and gain (placeholders 80 kg, 50×17, 1.0);
+  shifting by buttons; the trainer's data in the phone app; spin-down calibration.
+Options: as built; change any point above.
+Default used: as built. Not verified on hardware: never run against the Volt from the unit.
+Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
+Answer:
 
 ## Document errors
 

@@ -1275,3 +1275,27 @@ sweep fit now stops where force stops rising; it read 51 kg and a 2 % ceiling be
 **"Turns off after booting"** (Daniel, 6 December): that is the spec 10.1 screen-off timeout, default
 1 minute, only while not recording; the unit stays on and a tap or a power press wakes the screen.
 Setting: screen off (off, 30 s, 1 min, 5 min).
+
+## Smart trainer in the firmware · 6 December 2026 (overnight)
+
+Daniel asked for the trainer function in the firmware, merged to main. Built (Q57; TRAINER.md, "On the
+unit"):
+- **Core:** `trainer_ctl.c` drives the FTMS sequencer and the gearbox: ERG at the workout step's target
+  while recording, simulation through the virtual gear otherwise. `core.c` feeds the trainer's power and
+  cadence into the ride when no power meter is heard, and its speed and distance when there is no fix.
+- **Firmware:** the trainer is a third sensor kind in `fw/main/sensors.c` (pair from Add sensor),
+  with the FTMS GATT set-up and control point writes. NimBLE allows four connections.
+- **UI:** a Trainer ride page after Main (gear, ratio, grade or ERG target; trainer readings; touch
+  zones to shift, Q50) and a Smart trainer row in Sensors.
+
+**Verified.** Host tests: `test_trainer_ctl` (controller and ride integration, 11 cases),
+`test_fw_sensors` (Volt advertising parsed as a trainer), all 28 suites plain and under ASan; UI lint
+75 scenarios clean. Firmware built. **Not verified:** nothing has run on the unit or against the Volt
+from the unit.
+
+**Daniel's checks:**
+1. Flash `build\fw\app.bin` (`tools\fw\flash_app.ps1`), pair the Volt from Add sensor, start a ride,
+   shift on the Trainer page. Note how the shifts feel and whether gear 1 to 5 still get easier (the
+   Volt's floor was about −3 % on the bench).
+2. Load a workout and ride a few steps: ERG should follow each step.
+3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
