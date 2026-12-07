@@ -398,7 +398,7 @@ static int list_len(ui_screen_id_t s)
     case SCR_WORKOUTS: return U.m.n_workouts;
     case SCR_ROUTES: return U.m.n_routes;
     case SCR_HISTORY: return U.m.n_rides;
-    case SCR_SETTINGS: return 6;
+    case SCR_SETTINGS: return SET_ROWS;
     case SCR_SENSORS: return sensor_rows(&U.m, NULL, NULL, NULL);
     case SCR_ADD_SENSOR: return U.m.n_scan;
     case SCR_PROFILE: case SCR_MAX_HR: return 5;
@@ -585,6 +585,7 @@ static void activate(void)
         case 1: s.screen_off = (uint8_t)((s.screen_off + 1) % CC_SCREENOFF_N); break;
         case 2: s.units = (uint8_t)((s.units + 1) % CC_UNITS_N); break;
         case 3: s.autopause = !s.autopause; break;
+        case 4: cc_cmd_set_theme(m->v.theme == CC_THEME_LIGHT ? CC_THEME_DARK : CC_THEME_LIGHT); break;
         default: break;
         }
         cc_cmd_settings(&s);

@@ -219,14 +219,14 @@ static void prof_draw(lv_event_t *e)
         int i = (int)fi;
         if (i >= p->n - 1) i = p->n - 2;
         float y = p->y[i] + (p->y[i + 1] - p->y[i]) * (fi - (float)i);
-        cd.bg_color = lv_color_hex((float)x <= mx ? C_ORANGE : C_PANEL);
+        cd.bg_color = ui_col((float)x <= mx ? C_ORANGE : C_PANEL);
         cd.bg_opa = (float)x <= mx ? (lv_opa_t)217 : LV_OPA_COVER;
         lv_area_t ar = {a.x1 + x, a.y1 + (int32_t)(y + 0.5f), a.x1 + x, a.y1 + H - 1};
         lv_draw_rect(layer, &cd, &ar);
     }
     lv_draw_line_dsc_t ld;
     lv_draw_line_dsc_init(&ld);
-    ld.color = lv_color_hex(C_TEXT);
+    ld.color = ui_col(C_TEXT);
     ld.width = 2;
     ld.round_start = ld.round_end = 1;
     for (int i = 0; i + 1 < p->n; i++) {
@@ -240,10 +240,10 @@ static void prof_draw(lv_event_t *e)
     float my = p->y[i] + (p->y[i + 1] - p->y[i]) * (fi - (float)i);
     lv_draw_rect_dsc_t rd;
     lv_draw_rect_dsc_init(&rd);
-    rd.bg_color = lv_color_hex(C_TEXT);
+    rd.bg_color = ui_col(C_TEXT);
     rd.radius = LV_RADIUS_CIRCLE;
     rd.border_width = 2;
-    rd.border_color = lv_color_hex(C_BG);
+    rd.border_color = ui_col(C_BG);
     lv_area_t c = {(int32_t)(a.x1 + mx - 6), (int32_t)(a.y1 + my - 6), (int32_t)(a.x1 + mx + 6), (int32_t)(a.y1 + my + 6)};
     lv_draw_rect(layer, &rd, &c);
 }
@@ -338,7 +338,7 @@ static void map_draw(lv_event_t *e)
     lv_draw_line_dsc_init(&ld);
     ld.width = 3;
     ld.round_start = ld.round_end = 1;
-    ld.color = lv_color_hex(C_ROUTE);
+    ld.color = ui_col(C_ROUTE);
     if (off) { ld.dash_width = 9; ld.dash_gap = 7; }
     for (int i = 0; i + 1 < m->map_n; i++) {
         int ridden = i < m->map_ridden;
@@ -358,13 +358,13 @@ static void map_draw(lv_event_t *e)
     }
     lv_draw_triangle_dsc_t td;
     lv_draw_triangle_dsc_init(&td);
-    td.color = lv_color_hex(C_TEXT);
+    td.color = ui_col(C_TEXT);
     td.p[0] = q[0]; td.p[1] = q[1]; td.p[2] = q[2];
     lv_draw_triangle(layer, &td);
     td.p[0] = q[0]; td.p[1] = q[2]; td.p[2] = q[3];
     lv_draw_triangle(layer, &td);
     ld.width = 2; ld.dash_width = 0; ld.dash_gap = 0; ld.opa = LV_OPA_COVER;
-    ld.color = lv_color_hex(C_BG);
+    ld.color = ui_col(C_BG);
     for (int i = 0; i < 4; i++) {
         ld.p1 = q[i]; ld.p2 = q[(i + 1) % 4];
         lv_draw_line(layer, &ld);
@@ -372,7 +372,7 @@ static void map_draw(lv_event_t *e)
     /* scale bar: a quarter of the view */
     uint32_t bar_m = m->v.nav.map_scale_m ? m->v.nav.map_scale_m / 4 : 100;
     float bw = (float)bar_m * scale;
-    ld.color = lv_color_hex(C_MUTED);
+    ld.color = ui_col(C_MUTED);
     ld.round_start = ld.round_end = 0;
     ld.p1.x = a.x1 + 8; ld.p1.y = a.y1 + 150; ld.p2.x = a.x1 + 8 + bw; ld.p2.y = a.y1 + 150;
     lv_draw_line(layer, &ld);

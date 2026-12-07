@@ -35,6 +35,18 @@ extern "C" {
 #define C_BLUE 0x3B8BEB
 #define C_RED_TEXT 0xF2767A
 
+/* The colours above are the dark theme and also the identifiers of the palette: ui_col()/ui_rgb()
+   return the colour for the current theme (ui_theme.c holds the light palette). Draw every colour
+   through them; ui_build() selects the theme from the model. */
+void ui_theme_set(int theme); /* CC_THEME_DARK or CC_THEME_LIGHT */
+int ui_theme(void);
+uint32_t ui_rgb(uint32_t dark_hex);
+lv_color_t ui_col(uint32_t dark_hex);
+
+/* Settings rows: Brightness, Screen off, Units, Auto-pause, Theme, then Time zone and Firmware (read-only) */
+#define SET_ROWS 7
+#define SET_CYCLIC 5
+
 /* ------------------------------------------------------------------ the model */
 #define UI_MAX_LIST 24
 
