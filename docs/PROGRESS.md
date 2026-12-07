@@ -1314,3 +1314,44 @@ from the unit.
    Volt's floor was about −3 % on the bench).
 2. Load a workout and ride a few steps: ERG should follow each step.
 3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
+
+## Improvements from other projects, and a light theme · 7 December 2026
+
+Daniel asked for a review of related GitHub projects (`docs/EXTERNAL-REVIEW.md`). He then asked for
+the recommended items and a light mode, built and tested without the unit. Music control, tail lights and
+Di2 page turns were declined.
+
+**Built:**
+- **Recovery and reference docs:**
+  - `BRINGUP.md`: the stock firmware formats the whole eMMC if it cannot mount it.
+  - `NRF-PROTOCOL.md`: ANT+, IMU and button facts.
+  - `RE-FINDINGS-2.md`: GNSS, EPO, and the C606 against the CC700.
+  - `STOCK-APP-FINDINGS.md`: the stock BLE file transfer and the route `.bin` format.
+  - `IDEAS.md`: I14 to I20.
+- **Boot guard** (`fw/main/boot_guard.c`, logic in `boot_logic.c`):
+  - The task watchdog now panics: 30 s during boot, 10 s once the unit has been up for 30 s.
+  - An RTC record keeps the boot stage and a strike count.
+  - After 3 crash or watchdog resets in a row, a safe boot skips the stage that failed (storage or Bluetooth).
+  - Flashing and other deliberate resets never count as strikes.
+  - The eMMC read-out builds keep the watchdog at warn-only.
+- **eMMC** tries 40 MHz first and falls back to 20 MHz; it never formats. FatFS fast seek is on. PSRAM runs at 80 MHz.
+- **ST7789 vendor init** is a separate image only (`make fw-lcdvendor`; `LCD_VENDOR_INIT` defaults to 0).
+- **NMEA:** tests for over-long `$PAIRSAT` lines and split reads. The parser already handled both.
+- **XDS AD350 power meter.** It is the 0x1828 profile, tried when a meter has no 0x1818. The start
+  write's error 0x81 is treated as success. Cadence goes in as a synthetic crank counter, and packets are
+  bounds-checked (`test_fw_xds`).
+- **Light theme** (Q58). It is a Settings row, stored as a tail on the profile record, and compatible
+  both ways. The palette is checked for contrast by `test_theme_contrast.py`. There are 22 light
+  scenarios in `make shots`.
+
+**Verified here:**
+- `make test`: 30 C suites plain, 28 under ASan, and 99 Python tests. The vectors are unchanged.
+- `make shots`: 97 scenarios.
+- `make fw-build`: `app.bin` is 1,427,456 bytes (17 %) with no warnings.
+- `make fw-lcdvendor` builds.
+- `make fw-check`: 55 sources clean for xtensa.
+- The effective config shows DIO flash, PSRAM at 80 MHz, fast seek, and watchdog panic.
+- This session used ESP-IDF v5.5.6 in a new cloud environment, "cycling3000", which allows the Espressif and GitHub download hosts.
+- `make android` was not run: Gradle dependencies are blocked here.
+
+**Not verified:** nothing has run on the unit. The checks are listed in Q59.

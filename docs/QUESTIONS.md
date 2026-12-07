@@ -813,6 +813,25 @@ Default used: as built. Not verified on hardware: never run against the Volt fro
 Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
 Answer:
 
+### Q58 · a light (daylight) theme (Daniel's request) · open
+Question: After the review of related projects (`docs/EXTERNAL-REVIEW.md`), Daniel asked on 7 December 2026 for a light mode. The mockups are dark only, so the light palette was chosen without him.
+- **Setting.** Settings gains a seventh row, Theme (Dark / Light, "Light reads best in sun"). Dark stays the default.
+- **Storage.** The 39-byte settings record (brief 5.9) is unchanged. The theme is a tail on the rider profile record (`config/profile.*`): theme byte at offset 13 and its own CRC at 14, 18 bytes in all. Old firmware reads the new file and ignores the tail; a 13-byte or damaged record loads as dark.
+- **Palette.** One table (`ui/src/ui_theme.c`) maps each dark colour to a light one: white background, near-black text, zone and alert colours darkened until every text pair passes 4.5:1. `tools/tests/test_theme_contrast.py` checks every pair. Z4 yellow becomes an olive, since true yellow on white cannot pass.
+- **Not done.** Automatic switching at sunrise and sunset (IDEAS I17), and the Android app (it does not show or set the theme).
+Default used: Dark as the default; Light by hand. Needs Daniel: a look in sunlight on the unit, and whether olive is acceptable for Z4.
+Answer:
+
+### Q59 · findings from other projects that need the unit (external review) · open
+Question: These are built and switched on, but are unverified on our unit (`docs/EXTERNAL-REVIEW.md`, PROGRESS 7 December). What to check when the unit is back:
+1. **Boot guard.** The task watchdog now resets the unit after 30 s hung in boot and 10 s once running. Three crash or watchdog resets in a row give a safe boot that skips storage or Bluetooth, whichever the last crash was in. A deliberate reset, such as flashing over USB, never counts. Check the serial log shows `reset reason` and `stage:` lines, and that normal use never trips it.
+2. **eMMC 40 MHz**, falling back to 20 MHz. Check the log line `eMMC mounted with a 40000 kHz limit` and that rides still save.
+3. **PSRAM 80 MHz.** If the unit resets before `CC700 firmware starting`, delete `CONFIG_SPIRAM_SPEED_80M` first.
+4. **ST7789 vendor init**, in a separate image (`make fw-lcdvendor`). Default off, because the bytes come from vendor V1.712 and ours is V1.710. Flash it, compare text sharpness against `build/fw/app.bin`, and keep whichever looks better.
+5. **XDS AD350 power meter.** It has never met a real one. Pair it from Add sensor and look for `power meter (xds)` lines.
+Default used: 1, 2, 3 and 5 on in the normal build; 4 off.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)
