@@ -1355,3 +1355,22 @@ Di2 page turns were declined.
 - `make android` was not run: Gradle dependencies are blocked here.
 
 **Not verified:** nothing has run on the unit. The checks are listed in Q59.
+
+## Power-on intro · 7 December 2026
+
+Daniel asked for a bike-themed intro, in the spirit of the Bond opening (Q60). It is original, not a
+recreation:
+- a wheel rolls in and becomes a chainring aperture;
+- a rider sprints through the seven zones;
+- the ring spins out onto the CYCLING 3000 wordmark.
+
+It is about 3.9 s long and any button or tap skips it. It plays on switch-on, but not after a crash,
+watchdog reset, brown-out or safe boot. `make intro` renders the frames and `ui/out/intro.gif`. The
+simulator plays it on start.
+
+**Verified here:**
+- `make test`: 30 suites plain, 28 under ASan, and 99 Python tests.
+- UI lint: 97 scenarios clean.
+- `make fw-build`: `app.bin` is 1,434,848 bytes (17 %), with no warnings.
+
+**Not verified:** the frame rate on the unit, and how the skip feels on real buttons.

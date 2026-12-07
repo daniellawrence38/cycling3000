@@ -640,6 +640,7 @@ static void gestures(void)
 {
     cc_gesture_t g;
     while (cc_poll_gesture(&g)) {
+        if (ui_intro_active()) { ui_intro_skip(); U.last_input_ms = U.now; continue; } /* a press only skips the intro */
         U.had_input = 1;
         U.last_input_ms = U.now;
         U.dirty = 1;
@@ -840,6 +841,13 @@ void ui_app_touch(int down, int16_t x, int16_t y)
             U.touch_x0 = x;
             U.touch_y0 = y;
             U.touch_last_y = y;
+            if (ui_intro_active()) { /* a tap only skips the intro */
+                ui_intro_skip();
+                U.dirty = 1;
+                U.touch_ate = 1;
+                U.touch_dragged = 1;
+                return;
+            }
             if (U.blank) {
                 U.blank = 0;
                 U.dirty = 1;
@@ -926,6 +934,7 @@ void ui_app_step(uint32_t now_ms)
     int prev_focus = cc_view()->focus;
     uint32_t prev_banner_id = cc_view()->banner.id;
     U.now = now_ms;
+    ui_intro_step(now_ms);
     gestures();
     const cc_view_t *v = cc_view();
     if (v->state != U.last_state) {

@@ -11,7 +11,7 @@ PYTHON  ?= python3
 JOBS    ?= $(shell nproc 2>/dev/null || echo 4)
 BUILD   := build
 
-.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots android fw-build fw-export fw-tonefind fw-lcdvendor fw-check clean
+.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots intro android fw-build fw-export fw-tonefind fw-lcdvendor fw-check clean
 
 all: test
 
@@ -56,6 +56,12 @@ shots: sim
 	cd tools/design && CC700_DESIGN_ROOT="$(CURDIR)/ui/out/design" $(PYTHON) gen.py >/dev/null
 	-cd tools/design && NODE_PATH="`npm root -g`" node render_boards.js --fonts "$(CURDIR)/build/deps/node/node_modules/@fontsource" --gen "$(CURDIR)/ui/out/design/canvas/project" --out "$(CURDIR)/ui/out/mockup" >/dev/null
 	$(PYTHON) tools/design/contact_sheet.py --lv ui/out/lvgl --ref ui/out/mockup --out ui/out/contact-sheet.png
+
+# The power-on intro (QUESTIONS Q60), rendered frame by frame from the simulator, and a GIF of it for review.
+intro: sim
+	rm -rf ui/out/intro && mkdir -p ui/out
+	$(BUILD)/host/ui/ccsim --intro ui/out/intro
+	$(PYTHON) tools/design/intro_gif.py ui/out/intro ui/out/intro.gif
 
 # Android :core and :testing (JVM). The shared protocol suite also runs against simunit, so build it
 # first. cleanTest is not belt and braces: the simunit-backed tests run a C binary that Gradle does not

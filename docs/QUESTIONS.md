@@ -832,6 +832,29 @@ Question: These are built and switched on, but are unverified on our unit (`docs
 Default used: 1, 2, 3 and 5 on in the normal build; 4 off.
 Answer:
 
+### Q60 · a power-on intro animation (Daniel's request) · open
+Question: Daniel asked on 7 December 2026 for an animation at switch-on, "like the James Bond opening, but bike themed". Copying the film's gun-barrel sequence is not ours to do, so this is an original sequence in the same spirit. It runs about 3.9 s (`ui/src/ui_intro.c`):
+1. A spoked wheel rolls in along a road line.
+2. It grows into a chainring that frames the screen like an aperture.
+3. A rider sprints across inside it while the light behind them climbs the seven power zones.
+4. The ring spins out onto the CYCLING 3000 wordmark with the zone bar.
+5. It fades to Ready.
+
+Choices made without him:
+- Any button or tap skips it, and that press does nothing else.
+- It plays on every switch-on and after flashing.
+- It does not play after a crash or watchdog reset, a brown-out, or in safe boot, so the unit comes straight back.
+- It is always black, whatever the theme.
+- There is no setting to turn it off.
+
+`make intro` renders it frame by frame and writes `ui/out/intro.gif`.
+Default used: as above. Needs Daniel:
+- whether he likes it;
+- whether 3.9 s is too long;
+- whether he wants an Off setting;
+- how smooth it is on the unit. Each frame redraws the whole screen, so the unit may drop frames. The timing holds either way, because each frame is drawn from the elapsed time.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

@@ -21,6 +21,7 @@
 #include "cc700/provisional.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -279,6 +280,12 @@ static void ui_start(uint32_t now)
     fw_boot_stage(BG_STAGE_UI);
     ui_app_init(cc_fs(), now, &UI_HOOKS);
     ui_app_render();
+    /* The power-on intro (QUESTIONS Q60), over the Ready screen. Not after a crash or watchdog reset, nor
+       in a safe boot: then the unit should come straight back. */
+    esp_reset_reason_t why = esp_reset_reason();
+    if (!fw_boot_safe() && why != ESP_RST_PANIC && why != ESP_RST_INT_WDT && why != ESP_RST_TASK_WDT &&
+        why != ESP_RST_WDT && why != ESP_RST_CPU_LOCKUP && why != ESP_RST_BROWNOUT)
+        ui_intro_begin(now);
 }
 
 /* ------------------------------------------------------------------ the core task */

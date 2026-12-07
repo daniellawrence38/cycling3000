@@ -556,6 +556,7 @@ int app_interactive(const char *root, const char *script, int scale, int perf)
     app_setup(root);
     cc_set_utc(sim_now, (uint32_t)time(NULL));
     cc_set_tz(480);
+    ui_intro_begin(sim_now); /* the power-on intro (any key or click skips it) */
     if (script && fx_load(&fx, script) == 0) fx_base = (sim_now / 1000 + 1) * 1000;
     double t0 = wall_ms();
     uint32_t sim0 = sim_now;

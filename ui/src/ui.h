@@ -283,6 +283,14 @@ void ui_app_post_touch(void);          /* dispatches a released tap if LVGL's cl
 int ui_is_kebab(const lv_obj_t *o);  /* the header's three-dot button (ui_kit.c) */
 const char *ui_app_last_tap(uint32_t *seq); /* what the last tap did, for a bring-up log */
 
+/* ------------------------------------------------------------------ power-on intro (ui_intro.c, Q60) */
+void ui_intro_begin(uint32_t now_ms);  /* starts the intro on lv_layer_top() over whatever is underneath */
+int ui_intro_step(uint32_t now_ms);    /* advances it (ui_app_step calls this); 1 while it runs */
+int ui_intro_active(void);
+void ui_intro_skip(void);              /* ends it now: any button or tap */
+lv_obj_t *ui_intro_frame(lv_obj_t *parent, uint32_t t_ms); /* one still frame, for the screenshot tool */
+uint32_t ui_intro_length_ms(void);
+
 /* ------------------------------------------------------------------ scenarios (screenshot tool) */
 typedef struct { const char *board; const char *scenario; ui_screen_id_t id; void (*fill)(ui_model_t *m); } ui_scenario_t;
 extern const ui_scenario_t ui_scenarios[];
