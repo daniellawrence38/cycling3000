@@ -648,6 +648,17 @@ int cc_cmd_set_max_hr(uint16_t bpm)
     return 0;
 }
 
+int cc_cmd_set_theme(uint8_t theme)
+{
+    if (theme >= CC_THEME_N)
+        return -2;
+    if (theme == S.prof.theme)
+        return 0;
+    S.prof.theme = theme;
+    cc_profile_save(S.fs, &S.prof, &S.prof_slots);
+    return 0;
+}
+
 int cc_cmd_settings(const cc_settings_t *s)
 {
     S.set.brightness = s->brightness < CC_BRIGHT_N ? s->brightness : S.set.brightness;
@@ -1116,6 +1127,7 @@ static void fill_view(uint32_t now_ms)
     v->power_off_request = S.power_off;
     v->ftp = S.set.ftp;
     v->max_hr = S.prof.max_hr;
+    v->theme = S.prof.theme;
     v->settings = S.set;
     v->ride_id = S.ride_id;
     v->saved_seq = S.saved_seq;

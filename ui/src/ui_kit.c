@@ -24,7 +24,7 @@ lv_obj_t *ui_rect(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int radi
     lv_obj_t *o = bare(p);
     lv_obj_set_pos(o, x, y);
     lv_obj_set_size(o, w, h);
-    lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_color(o, ui_col(bg), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(o, radius, 0);
     return o;
@@ -36,7 +36,7 @@ lv_obj_t *ui_frame(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int rad
     if (bg == 0xFFFFFFFFu)
         lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(o, bw, 0);
-    lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+    lv_obj_set_style_border_color(o, ui_col(border), 0);
     lv_obj_set_style_border_opa(o, LV_OPA_COVER, 0);
     return o;
 }
@@ -63,7 +63,7 @@ lv_obj_t *ui_text(lv_obj_t *p, int x, int y, int w, int lh, const lv_font_t *f, 
     lv_obj_remove_style_all(l);
     lv_label_set_text(l, s);
     lv_obj_set_style_text_font(l, f, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_color(l, ui_col(color), 0);
     lv_obj_set_style_text_letter_space(l, ls, 0);
     int flh = lv_font_get_line_height(f);
     if (lh <= 0)
@@ -93,7 +93,7 @@ lv_obj_t *ui_icon(lv_obj_t *p, const lv_image_dsc_t *ic, int x, int y, uint32_t 
     lv_obj_remove_style_all(im);
     lv_image_set_src(im, ic);
     lv_obj_set_pos(im, x, y);
-    lv_obj_set_style_image_recolor(im, lv_color_hex(color), 0);
+    lv_obj_set_style_image_recolor(im, ui_col(color), 0);
     lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
     return im;
 }
@@ -257,16 +257,16 @@ lv_obj_t *ui_btn(lv_obj_t *p, int x, int y, int w, int h, const char *text, ui_b
     lv_obj_t *b = k == BTN_DISABLED ? bare(p) : ui_hit(p, x, y, w, h);
     lv_obj_set_pos(b, x, y);
     lv_obj_set_size(b, w, h);
-    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_color(b, ui_col(bg), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(b, 10, 0);
     if (k == BTN_OUTLINE) {
         lv_obj_set_style_border_width(b, 1, 0);
-        lv_obj_set_style_border_color(b, lv_color_hex(C_BORDER), 0);
+        lv_obj_set_style_border_color(b, ui_col(C_BORDER), 0);
     }
     if (ring) {
         lv_obj_set_style_outline_width(b, 2, 0);
-        lv_obj_set_style_outline_color(b, lv_color_hex(C_TEXT), 0);
+        lv_obj_set_style_outline_color(b, ui_col(C_TEXT), 0);
         lv_obj_set_style_outline_opa(b, LV_OPA_COVER, 0);
     }
     int bw = k == BTN_OUTLINE ? 1 : 0; /* children sit inside the border */
@@ -284,7 +284,7 @@ static void dashed_draw(lv_event_t *e)
     int h = lv_area_get_height(&a), rr = h / 2;
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
-    d.color = lv_color_hex(c);
+    d.color = ui_col(c);
     d.width = 1;
     d.dash_width = 3;
     d.dash_gap = 2;
@@ -295,7 +295,7 @@ static void dashed_draw(lv_event_t *e)
     lv_draw_line(layer, &d);
     lv_draw_arc_dsc_t ad;
     lv_draw_arc_dsc_init(&ad);
-    ad.color = lv_color_hex(c);
+    ad.color = ui_col(c);
     ad.width = 1;
     ad.radius = (uint16_t)rr;
     ad.center.x = a.x1 + rr; ad.center.y = a.y1 + rr;
@@ -443,7 +443,7 @@ static void ring_draw(lv_event_t *e)
     int r = lv_area_get_width(&a) / 2 - 1;
     lv_draw_arc_dsc_t ad;
     lv_draw_arc_dsc_init(&ad);
-    ad.color = lv_color_hex(c);
+    ad.color = ui_col(c);
     ad.width = 2;
     ad.radius = (uint16_t)r;
     ad.center.x = a.x1 + r + 1;
@@ -483,7 +483,7 @@ uint32_t ui_mix_bg(uint32_t c, int a)
 {
     uint32_t o = 0;
     for (int s = 0; s <= 16; s += 8) {
-        int fg = (int)((c >> s) & 0xFF), bg = (int)((C_BG >> s) & 0xFF);
+        int fg = (int)((ui_rgb(c) >> s) & 0xFF), bg = (int)((ui_rgb(C_BG) >> s) & 0xFF);
         o |= (uint32_t)((bg * (256 - a) + fg * a) >> 8) << s;
     }
     return o;

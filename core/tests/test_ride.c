@@ -502,6 +502,24 @@ static void test_max_hr_and_hr_zone(void)
     TEST_ASSERT_TRUE(memfs_exists(fs, CC_PROFILE_A) || memfs_exists(fs, CC_PROFILE_B));
 }
 
+/* The display theme: dark by default, set in any state, survives a restart, leaves max HR alone */
+static void test_theme_command_and_persistence(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(CC_THEME_DARK, V()->theme);
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_set_max_hr(172));
+    TEST_ASSERT_EQUAL_INT(-2, cc_cmd_set_theme(CC_THEME_N));
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_set_theme(CC_THEME_LIGHT));
+    tick_to(now + 1000);
+    TEST_ASSERT_EQUAL_UINT8(CC_THEME_LIGHT, V()->theme);
+    cc_init(fs, now);
+    TEST_ASSERT_EQUAL_UINT8(CC_THEME_LIGHT, V()->theme);
+    TEST_ASSERT_EQUAL_UINT16(172, V()->max_hr);
+    apply(EV_START); /* allowed while recording too */
+    TEST_ASSERT_EQUAL_INT(0, cc_cmd_set_theme(CC_THEME_DARK));
+    cc_init(fs, now);
+    TEST_ASSERT_EQUAL_UINT8(CC_THEME_DARK, V()->theme);
+}
+
 /* A power-off the host could not carry out is cancelled, and the next hold is a new request. Without
  * this the request stays set for ever: the firmware either resends the frame every tick or ignores
  * the rider's second attempt until a reboot (fw/main/main.c). */
@@ -564,6 +582,7 @@ int main(void)
     RUN_TEST(test_hold_bar);
     RUN_TEST(test_ftp_only_when_stopped);
     RUN_TEST(test_max_hr_and_hr_zone);
+    RUN_TEST(test_theme_command_and_persistence);
     RUN_TEST(test_indoor_never_pauses);
     RUN_TEST(test_redlight_pauses);
     RUN_TEST(test_climb_gradient_ascent);

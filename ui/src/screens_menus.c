@@ -71,7 +71,7 @@ static void wprof_draw(lv_event_t *e)
     if ((float)maxp / 10.0f * scale > 80.0f) scale = 80.0f / ((float)maxp / 10.0f);
     lv_draw_line_dsc_t ld;
     lv_draw_line_dsc_init(&ld);
-    ld.color = lv_color_hex(C_DOT);
+    ld.color = ui_col(C_DOT);
     ld.width = 1;
     ld.dash_width = 3;
     ld.dash_gap = 3;
@@ -88,7 +88,7 @@ static void wprof_draw(lv_event_t *e)
         float x1 = a.x1 + 224.0f * (float)t / (float)w->total_secs;
         int pa = s->ramp ? s->p0 : (s->p0 + s->p1) / 2, pb = s->ramp ? s->p1 : pa;
         int pm = (pa + pb) / 2;
-        td.color = lv_color_hex(cc_zone_rgb[cc_zone_of_p10(pm)]);
+        td.color = ui_col(cc_zone_rgb[cc_zone_of_p10(pm)]);
         float ya = a.y1 + pct_y(pa, scale), yb = a.y1 + pct_y(pb, scale), yz = (float)a.y1 + 84;
         td.p[0].x = x0; td.p[0].y = ya; td.p[1].x = x1; td.p[1].y = yb; td.p[2].x = x1; td.p[2].y = yz;
         lv_draw_triangle(layer, &td);
@@ -97,7 +97,7 @@ static void wprof_draw(lv_event_t *e)
         if (i > 0) { /* the dark stroke between bars */
             lv_draw_line_dsc_t sd;
             lv_draw_line_dsc_init(&sd);
-            sd.color = lv_color_hex(C_BG);
+            sd.color = ui_col(C_BG);
             sd.width = 1;
             sd.p1.x = sd.p2.x = x0;
             sd.p1.y = ya; sd.p2.y = yz;
@@ -368,11 +368,11 @@ void scr_profile(lv_obj_t *r, const ui_model_t *m)
     static const char *st[] = {"\xE2\x88\x92" "5", "\xE2\x88\x92" "1", "+1", "+5"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *b2 = ui_hit(r, 8 + i * 58, 178, 50, 48);
-        lv_obj_set_style_bg_color(b2, lv_color_hex(C_PANEL), 0);
+        lv_obj_set_style_bg_color(b2, ui_col(C_PANEL), 0);
         lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(b2, 10, 0);
         lv_obj_set_style_border_width(b2, 1, 0);
-        lv_obj_set_style_border_color(b2, lv_color_hex(m->focus == i ? C_TEXT : C_BORDER), 0);
+        lv_obj_set_style_border_color(b2, ui_col(m->focus == i ? C_TEXT : C_BORDER), 0);
         ui_text(b2, -1, -1, 50, 48, &font_c700_24, C_TEXT, LV_TEXT_ALIGN_CENTER, 0, st[i]);
     }
     ui_text(r, 8, 238, 224, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
@@ -444,11 +444,11 @@ void scr_max_hr(lv_obj_t *r, const ui_model_t *m)
     static const char *st[] = {"\xE2\x88\x92" "5", "\xE2\x88\x92" "1", "+1", "+5"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *b2 = ui_hit(r, 8 + i * 58, 178, 50, 48);
-        lv_obj_set_style_bg_color(b2, lv_color_hex(C_PANEL), 0);
+        lv_obj_set_style_bg_color(b2, ui_col(C_PANEL), 0);
         lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(b2, 10, 0);
         lv_obj_set_style_border_width(b2, 1, 0);
-        lv_obj_set_style_border_color(b2, lv_color_hex(m->focus == i ? C_TEXT : C_BORDER), 0);
+        lv_obj_set_style_border_color(b2, ui_col(m->focus == i ? C_TEXT : C_BORDER), 0);
         ui_text(b2, -1, -1, 50, 48, &font_c700_24, C_TEXT, LV_TEXT_ALIGN_CENTER, 0, st[i]);
     }
     ui_text(r, 8, 238, 224, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
@@ -515,7 +515,7 @@ static void rprof_draw(lv_event_t *e)
         for (int c = 0; c < m->detail_n_climbs; c++)
             if (d >= (float)m->detail_climbs[c].start_m && d <= (float)(m->detail_climbs[c].start_m + m->detail_climbs[c].len_m))
                 climb = 1;
-        rd.bg_color = lv_color_hex(climb ? C_ORANGE : C_BORDER);
+        rd.bg_color = ui_col(climb ? C_ORANGE : C_BORDER);
         lv_area_t ar = {a.x1 + x, a.y1 + y, a.x1 + x, a.y1 + 83};
         lv_draw_rect(layer, &rd, &ar);
     }
@@ -729,6 +729,7 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
 }
 
 /* ------------------------------------------------------------------ 24 Settings */
+/* rows 0..SET_CYCLIC-1 cycle their value on CHANGE; the last two are read-only (ui_app.c shares these) */
 void scr_settings(lv_obj_t *r, const ui_model_t *m)
 {
     const cc_settings_t *s = &m->v.settings;
@@ -737,19 +738,20 @@ void scr_settings(lv_obj_t *r, const ui_model_t *m)
     char tz[16];
     int tzm = s->tz_min;
     snprintf(tz, sizeof tz, "UTC%c%d:%02d", tzm < 0 ? '-' : '+', (tzm < 0 ? -tzm : tzm) / 60, (tzm < 0 ? -tzm : tzm) % 60);
-    const char *names[6] = {"Brightness", "Screen off", "Units", "Auto-pause", "Time zone", "Firmware"};
-    const char *subs[6] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Set by the phone", ""};
-    const char *vals[6] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
-                           s->autopause ? "On" : "Off", tz, CC_FW_STRING};
+    const char *names[SET_ROWS] = {"Brightness", "Screen off", "Units", "Auto-pause", "Theme", "Time zone", "Firmware"};
+    const char *subs[SET_ROWS] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Light reads best in sun", "Set by the phone", ""};
+    const char *vals[SET_ROWS] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
+                                  s->autopause ? "On" : "Off", m->v.theme == CC_THEME_LIGHT ? "Light" : "Dark", tz,
+                                  CC_FW_STRING};
     ui_status(r, m);
     ui_header36(r, 22, "Settings", "");
-    int sc = clampi(m->scroll, 0, 6 - LIST_ROWS);
-    for (int i = sc; i < 6 && i < sc + LIST_ROWS; i++) {
+    int sc = clampi(m->scroll, 0, SET_ROWS - LIST_ROWS);
+    for (int i = sc; i < SET_ROWS && i < sc + LIST_ROWS; i++) {
         lv_obj_t *row = ui_row46(r, LIST_Y + (i - sc) * 46, names[i], subs[i], i == m->focus, C_TEXT);
-        int cyc = i < 4;
+        int cyc = i < SET_CYCLIC;
         ui_text(row, cyc ? 208 : 228, 0, 0, 45, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, vals[i]);
         if (cyc) ui_icon(row, &ic_cycle_14, 214, 16, C_MUTED);
     }
-    list_thumb(r, LIST_Y, 6, sc);
+    list_thumb(r, LIST_Y, SET_ROWS, sc);
     ui_footer(r, "BACK", FOOT_BACK, "CHANGE", FOOT_PLAIN);
 }

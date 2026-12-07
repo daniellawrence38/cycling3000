@@ -467,6 +467,30 @@ static void f_hrg_empty(ui_model_t *m)
     m->hr_paired = 0;
 }
 
+/* ------------------------------------------------------------------ light (daylight) theme, not boards:
+   the same fixtures with the theme set, to compare against the dark screenshots */
+static void f_main_lt(ui_model_t *m) { f_main(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_main_hrz_lt(ui_model_t *m) { f_main_hrz(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_wo_in_lt(ui_model_t *m) { f_wo_in(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_wo_high_lt(ui_model_t *m) { f_wo_high(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_plan_mid_lt(ui_model_t *m) { f_plan_mid(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_trn_sim_lt(ui_model_t *m) { f_trn_sim(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_climb_lt(ui_model_t *m) { f_climb(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_nav_on_lt(ui_model_t *m) { f_nav_on(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_nav_turn_lt(ui_model_t *m) { f_nav_turn(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_hrg_zones_lt(ui_model_t *m) { f_hrg_zones(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_mg_power_lt(ui_model_t *m) { f_mg_power(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_sum_up_lt(ui_model_t *m) { f_sum_up(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_list_lt(ui_model_t *m) { f_list(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_sensors_lt(ui_model_t *m) { f_sensors(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_paused_lt(ui_model_t *m) { f_paused(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_cf_discard_lt(ui_model_t *m) { f_cf_discard(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_al_next_lt(ui_model_t *m) { f_al_next(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_al_power_lt(ui_model_t *m) { f_al_power(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_ready_lt(ui_model_t *m) { f_ready(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_pmenu_set_lt(ui_model_t *m) { f_pmenu_set(m); m->v.theme = CC_THEME_LIGHT; }
+static void f_settings_light(ui_model_t *m) { f_settings(m); m->v.theme = CC_THEME_LIGHT; }
+
 const ui_scenario_t ui_scenarios[] = {
     {"Main", "only", SCR_MAIN, f_main},
     {"Workout", "inrange", SCR_WORKOUT, f_wo_in},
@@ -545,5 +569,28 @@ const ui_scenario_t ui_scenarios[] = {
     {"MaxHr", "changed", SCR_MAX_HR, f_maxhr_ch},
     {"MaxHr", "off", SCR_MAX_HR, f_maxhr_off},
     {"MaxHr", "turnoff", SCR_MAX_HR, f_maxhr_to_off},
+    /* light theme variants (board name as the dark screen, scenario light_*) */
+    {"Main", "light_only", SCR_MAIN, f_main_lt},
+    {"Main", "light_hrzones", SCR_MAIN, f_main_hrz_lt},
+    {"Workout", "light_inrange", SCR_WORKOUT, f_wo_in_lt},
+    {"Workout", "light_high", SCR_WORKOUT, f_wo_high_lt},
+    {"Plan", "light_running", SCR_PLAN, f_plan_mid_lt},
+    {"Trainer", "light_sim", SCR_TRAINER, f_trn_sim_lt},
+    {"Climb", "light_only", SCR_CLIMB, f_climb_lt},
+    {"Nav", "light_ontrack", SCR_NAV, f_nav_on_lt},
+    {"Nav", "light_turn", SCR_NAV, f_nav_turn_lt},
+    {"HrGraph", "light_zones", SCR_HR_GRAPH, f_hrg_zones_lt},
+    {"HrGraph", "light_power", SCR_HR_GRAPH, f_mg_power_lt},
+    {"Summary", "light_uploaded", SCR_SUMMARY, f_sum_up_lt},
+    {"Settings", "light_only", SCR_SETTINGS, f_settings_light},
+    {"Menu", "light_only", SCR_MENU, f_list_lt},
+    {"Workouts", "light_only", SCR_WORKOUTS, f_list_lt},
+    {"Sensors", "light_only", SCR_SENSORS, f_sensors_lt},
+    {"Paused", "light_manual", SCR_PAUSED, f_paused_lt},
+    {"Confirm", "light_discard", SCR_CONFIRM, f_cf_discard_lt},
+    {"Alerts", "light_nextstep", SCR_ALERTS, f_al_next_lt},
+    {"Alerts", "light_powerlost", SCR_ALERTS, f_al_power_lt},
+    {"Ready", "light_ready", SCR_READY, f_ready_lt},
+    {"ProfileMenu", "light_set", SCR_PROFILE_MENU, f_pmenu_set_lt},
 };
 const int ui_n_scenarios = (int)(sizeof ui_scenarios / sizeof ui_scenarios[0]);

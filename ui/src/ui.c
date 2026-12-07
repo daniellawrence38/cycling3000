@@ -46,10 +46,11 @@ int ui_screen_by_name(const char *name)
 
 void ui_build(ui_screen_id_t id, lv_obj_t *root, const ui_model_t *m)
 {
+    ui_theme_set(m->v.theme);
     lv_obj_clean(root);
-    lv_obj_set_style_bg_color(root, lv_color_hex(C_BG), 0);
+    lv_obj_set_style_bg_color(root, ui_col(C_BG), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(root, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_text_color(root, ui_col(C_TEXT), 0);
     lv_obj_set_scrollable(root, false);
     if (id < SCR_COUNT && SCREENS[id].build)
         SCREENS[id].build(root, m);

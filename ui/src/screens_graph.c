@@ -49,12 +49,12 @@ static void gr_draw(lv_event_t *e)
     const int W = GR_W;
     lv_draw_line_dsc_t ld;
     lv_draw_line_dsc_init(&ld);
-    ld.color = lv_color_hex(C_TEXT);
+    ld.color = ui_col(C_TEXT);
     ld.width = 2;
     ld.round_start = ld.round_end = 1;
     lv_draw_rect_dsc_t dd;
     lv_draw_rect_dsc_init(&dd);
-    dd.bg_color = lv_color_hex(C_TEXT);
+    dd.bg_color = ui_col(C_TEXT);
     dd.radius = 1;
     /* Oldest to newest. A gap breaks the line; a reading with gaps on both sides is a dot. */
     for (int age = GR_N - 1; age >= 0; age--) {
@@ -78,10 +78,10 @@ static void gr_draw(lv_event_t *e)
     if (p->y[0] >= 0) {
         lv_draw_rect_dsc_t rd;
         lv_draw_rect_dsc_init(&rd);
-        rd.bg_color = lv_color_hex(C_TEXT);
+        rd.bg_color = ui_col(C_TEXT);
         rd.radius = LV_RADIUS_CIRCLE;
         rd.border_width = 2;
-        rd.border_color = lv_color_hex(C_BG);
+        rd.border_color = ui_col(C_BG);
         int32_t x = a.x1 + W - 1, y = a.y1 + p->y[0];
         lv_area_t c = {x - 5, y - 5, x + 5, y + 5};
         lv_draw_rect(layer, &rd, &c);

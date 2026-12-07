@@ -44,21 +44,21 @@ static void pln_draw(lv_event_t *e)
         int x1 = x;
         while (x1 + 1 < PLN_W && p->h[x1 + 1] == p->h[x] && p->rgb[x1 + 1] == p->rgb[x]) x1++;
         if (p->h[x]) {
-            d.bg_color = lv_color_hex(p->rgb[x]);
+            d.bg_color = ui_col(p->rgb[x]);
             lv_area_t r = {a.x1 + x, a.y1 + PLN_H - p->h[x], a.x1 + x1, a.y1 + PLN_H - 1};
             lv_draw_rect(layer, &d, &r);
         }
         x = x1 + 1;
     }
     if (p->ftp_y >= 0) { /* the 100 % line, dotted */
-        d.bg_color = lv_color_hex(C_STATUS);
+        d.bg_color = ui_col(C_STATUS);
         for (int x = 0; x < PLN_W; x += 6) {
             lv_area_t r = {a.x1 + x, a.y1 + p->ftp_y, a.x1 + x + 2, a.y1 + p->ftp_y};
             lv_draw_rect(layer, &d, &r);
         }
     }
     if (p->pos_x >= 0) { /* the position: a 2 px line and a triangle above the box */
-        d.bg_color = lv_color_hex(C_TEXT);
+        d.bg_color = ui_col(C_TEXT);
         int32_t x = a.x1 + p->pos_x;
         lv_area_t r = {x - 1, a.y1, x, a.y1 + PLN_H - 1};
         lv_draw_rect(layer, &d, &r);
