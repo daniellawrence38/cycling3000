@@ -52,6 +52,9 @@ static const char *TAG = "sensors";
 #define UUID_HRS 0x180D
 #define UUID_HR_MEAS 0x2A37
 #define UUID_CCCD 0x2902
+/* XDS AD350 (non-standard; see ble_parse.h): service 0x1828, measurement 0x2A63, start 0x2A55 */
+#define UUID_XDS 0x1828
+#define UUID_XDS_START 0x2A55
 #define UUID_FTMS CC_FTMS_UUID_SERVICE
 #define UUID_FTMS_FEATURE CC_FTMS_UUID_FEATURE
 #define UUID_FTMS_IBD CC_FTMS_UUID_INDOOR_BIKE_DATA
@@ -78,12 +81,14 @@ typedef enum {
     EV_POWER, EV_HR, EV_CAL_METER, EV_CAL_IND, EV_CAL_WRITE_FAILED,
     EV_CONNECTED, EV_CONNECT_FAILED, EV_SUBSCRIBED, EV_DISCONNECTED, EV_SYNC,
     EV_TRN_READY, EV_TRN_IBD, EV_TRN_CP, EV_TRN_STATUS,
+    EV_XDS_UP, EV_XDS,
 } ev_kind_t;
 typedef struct {
     ev_kind_t kind;
     uint32_t at_ms;
     fw_cp_meas_t cp;
     int bpm;
+    int rpm;                 /* EV_XDS: cadence; the watts are in cp.watts */
     int sensor;              /* 1 power, 2 heart rate */
     int status;              /* connect status or disconnect reason */
     uint32_t features;
@@ -102,6 +107,8 @@ typedef struct {
     uint16_t conn;
     uint16_t svc_start, svc_end;
     uint16_t meas, feature, ctrl;   /* value handles, 0 if absent */
+    uint16_t xds_start;             /* XDS 0x2A55 value handle, 0 if absent */
+    uint8_t xds, xds_tried;         /* the power meter is on the XDS profile; 0x1828 discovery was started */
     uint16_t meas_cccd, ctrl_cccd;  /* 0 until found */
     uint16_t chr_vals[MAX_CHRS];    /* every characteristic value handle in the service */
     int n_chrs;
@@ -246,6 +253,19 @@ static void trn_next(uint16_t conn)
         drop_link(HAL_SENSOR_TRAINER, conn, "trainer set-up could not continue", rc);
 }
 
+/* The 0x2A55 start write answers ATT error 0x81 although the meter starts streaming ~100 ms later:
+   not a failure and never a reason to disconnect. */
+static int on_xds_start(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)attr; (void)arg;
+    if (kind_of(conn) != HAL_SENSOR_POWER)
+        return 0;
+    ESP_LOGW(TAG, "power meter (xds): start write answered status %d (%s)", err->status,
+             err->status == 0 ? "ok" : fw_xds_write_ok(err->status) ? "0x81 as expected, not a failure"
+                                                                    : "unexpected; waiting for data anyway");
+    return 0;
+}
+
 static int on_subscribe(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
 {
     (void)attr; (void)arg;
@@ -264,6 +284,14 @@ static int on_subscribe(uint16_t conn, const struct ble_gatt_error *err, struct 
         return 0;
     }
     post_simple(EV_SUBSCRIBED, k, 0);
+    if (k == HAL_SENSOR_POWER && L[k].xds) {
+        /* No feature characteristic and no calibration on this profile. The core task times the
+           800 ms wait and writes the start command (fw_sensors_tick). */
+        post_simple(EV_XDS_UP, k, 0);
+        sens_ev_t e = {.kind = EV_CAL_METER, .connected = 1, .features = 0, .has_cp = 0};
+        post(&e);
+        return 0;
+    }
     if (k == HAL_SENSOR_POWER) {
         if (L[k].feature && ble_gattc_read(conn, L[k].feature, on_feature, NULL) == 0)
             return 0;
@@ -312,6 +340,11 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct 
     if (err->status == 0 && chr) {
         uint16_t u = ble_uuid_u16(&chr->uuid.u);
         if (L[k].n_chrs < MAX_CHRS) L[k].chr_vals[L[k].n_chrs++] = chr->val_handle;
+        if (k == HAL_SENSOR_POWER && L[k].xds) {
+            if (u == UUID_CP_MEAS) L[k].meas = chr->val_handle;
+            if (u == UUID_XDS_START) L[k].xds_start = chr->val_handle;
+            return 0;
+        }
         if ((k == HAL_SENSOR_POWER && u == UUID_CP_MEAS) || (k == HAL_SENSOR_HR && u == UUID_HR_MEAS))
             L[k].meas = chr->val_handle;
         if (k == HAL_SENSOR_POWER && u == UUID_CP_FEATURE) L[k].feature = chr->val_handle;
@@ -330,6 +363,10 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct 
              L[k].ctrl);
     if (!L[k].meas) {
         drop_link(k, conn, "discover failed: no measurement characteristic", err->status);
+        return 0;
+    }
+    if (k == HAL_SENSOR_POWER && fw_pwr_profile(!L[k].xds, L[k].xds, L[k].xds_start != 0) == FW_PWR_NONE) {
+        drop_link(k, conn, "discover failed: service 0x1828 has no 0x2A55", err->status);
         return 0;
     }
     if (k == HAL_SENSOR_TRAINER && !L[k].ctrl) {
@@ -353,15 +390,28 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err, const struct 
         L[k].svc_end = svc->end_handle;
         return 0;
     }
+    if (!L[k].svc_start && k == HAL_SENSOR_POWER && !L[k].xds_tried) {
+        /* No Cycling Power service: try the XDS AD350's 0x1828 before giving up. A meter that has
+           0x1818 never gets here, so the standard path is unchanged. */
+        L[k].xds_tried = 1;
+        L[k].xds = 1;
+        ble_uuid16_t xu = BLE_UUID16_INIT(UUID_XDS);
+        ESP_LOGW(TAG, "power meter: no service 0x1818; looking for the XDS service 0x1828");
+        int xrc = ble_gattc_disc_svc_by_uuid(conn, &xu.u, on_svc, NULL);
+        if (xrc != 0)
+            drop_link(k, conn, "service discovery could not start", xrc);
+        return 0;
+    }
     if (!L[k].svc_start) {
         drop_link(k, conn,
-                  k == HAL_SENSOR_POWER ? "discover failed: no service 0x1818"
+                  k == HAL_SENSOR_POWER ? "discover failed: no service 0x1818 or 0x1828"
                   : k == HAL_SENSOR_HR  ? "discover failed: no service 0x180D"
                                         : "discover failed: no service 0x1826",
                   err->status);
         return 0;
     }
-    ESP_LOGW(TAG, "%s: discover ok, service handles 0x%04x-0x%04x", KIND_NAME[k], L[k].svc_start, L[k].svc_end);
+    ESP_LOGW(TAG, "%s: discover ok%s, service handles 0x%04x-0x%04x", KIND_NAME[k],
+             L[k].xds ? " (XDS profile, service 0x1828)" : "", L[k].svc_start, L[k].svc_end);
     int rc = ble_gattc_disc_all_chrs(conn, L[k].svc_start, L[k].svc_end, on_chr, NULL);
     if (rc != 0)
         drop_link(k, conn, "characteristic discovery could not start", rc);
@@ -413,6 +463,20 @@ static int central_event(struct ble_gap_event *ev, void *arg)
                 return 0; /* not one we subscribed to */
             e.raw_len = (uint8_t)(n < sizeof e.raw ? n : sizeof e.raw);
             memcpy(e.raw, b, e.raw_len);
+            post(&e);
+        } else if (k == HAL_SENSOR_POWER && L[k].xds) {
+            fw_xds_meas_t xm;
+            if (ev->notify_rx.attr_handle != L[k].meas)
+                return 0;
+            int xr = fw_parse_xds_measurement(b, n, &xm);
+            if (xr != 0) {
+                ESP_LOGW(TAG, "power meter (xds): packet dropped (%s, %u bytes)", xr == -1 ? "too short" : "out of range",
+                         (unsigned)n);
+                return 0;
+            }
+            e.kind = EV_XDS;
+            e.cp.watts = (int16_t)xm.watts;
+            e.rpm = xm.rpm;
             post(&e);
         } else if (k == HAL_SENSOR_POWER && ev->notify_rx.attr_handle == L[k].ctrl && ev->notify_rx.indication) {
             e.kind = EV_CAL_IND;
@@ -484,7 +548,9 @@ static int disc_event(struct ble_gap_event *ev, void *arg)
         char s[18];
         fw_addr_str(snap.addr, s);
         ESP_LOGW(TAG, "found %s (type %u): kinds%s%s%s, rssi %d, name \"%s\"", s, snap.addr_type,
-                 snap.kinds & FW_KIND_BIT(FW_KIND_POWER) ? " power-meter" : "",
+                 snap.kinds & FW_KIND_BIT(FW_KIND_POWER)
+                     ? (fw_pwr_profile_hint(snap.std_power, snap.xds) == FW_PWR_XDS ? " power-meter(xds,0x1828)" : " power-meter")
+                     : "",
                  snap.kinds & FW_KIND_BIT(FW_KIND_HR) ? " heart-rate" : "",
                  snap.kinds & FW_KIND_BIT(FW_KIND_TRAINER) ? " trainer" : "",
                  snap.rssi, snap.name[0] ? snap.name : "(none yet)");
@@ -515,6 +581,8 @@ static int bonds_loaded;
 static int scan_wanted, scan_running, cancel_sent;
 static int connecting; /* the kind whose connect is in flight, 0 none */
 static uint32_t scan_retry_ms, rssi_next_ms;
+static fw_xds_start_t xds_seq;     /* the XDS power meter's start sequence (core task) */
+static fw_xds_crank_t xds_crank;   /* its cadence as a synthetic crank counter */
 
 static const char *addr_s(const cc_bond_t *b)
 {
@@ -590,6 +658,25 @@ static void on_event(const sens_ev_t *e, uint32_t now)
         cc_on_sensor_state(1, CC_SENS_OK);
         cc_on_power_sample(e->at_ms, e->cp.watts, e->cp.has_crank, e->cp.crank_revs, e->cp.crank_time);
         break;
+    case EV_XDS_UP:
+        if (!s->have) break;
+        fw_xds_start_begin(&xds_seq, now);
+        ESP_LOGW(TAG, "power meter (xds): subscribed; start command in %u ms", (unsigned)FW_XDS_DELAY_MS);
+        break;
+    case EV_XDS:
+        if (!s->have) break;
+        {
+            uint16_t revs, ctime;
+            if (xds_seq.state != FW_XDS_STREAMING)
+                ESP_LOGW(TAG, "power meter (xds): first data, %d W, %d rpm", e->cp.watts, e->rpm);
+            fw_xds_start_data(&xds_seq);
+            s->last_sample_ms = e->at_ms;
+            s->have_sample = 1;
+            fw_xds_crank_feed(&xds_crank, e->at_ms, e->rpm, &revs, &ctime);
+            cc_on_sensor_state(1, CC_SENS_OK);
+            cc_on_power_sample(e->at_ms, e->cp.watts, 1, revs, ctime);
+        }
+        break;
     case EV_HR:
         if (!s->have) break;
         s->last_sample_ms = e->at_ms;
@@ -662,6 +749,8 @@ static void on_event(const sens_ev_t *e, uint32_t now)
             connecting = 0;
         if (k == HAL_SENSOR_TRAINER)
             cc_on_trainer_lost();
+        if (k == HAL_SENSOR_POWER)
+            fw_xds_start_reset(&xds_seq);
         if (!s->have) {
             ESP_LOGW(TAG, "%s: disconnected (reason 0x%x); forgotten, not reconnecting", KIND_NAME[k], e->status);
             break;
@@ -674,6 +763,7 @@ static void on_event(const sens_ev_t *e, uint32_t now)
         connecting = 0;
         cancel_sent = 0;
         scan_running = 0;
+        fw_xds_start_reset(&xds_seq);
         cc_on_trainer_lost();
         for (int i = 1; i < NK; i++)
             if (S[i].have) {
@@ -867,8 +957,10 @@ void fw_sensors_forget(int kind)
     if (was_connecting)
         ble_gap_conn_cancel(); /* its failure event finds no target and is ignored */
     hal_ble_disconnect((hal_sensor_kind_t)kind);
-    if (kind == HAL_SENSOR_POWER)
+    if (kind == HAL_SENSOR_POWER) {
+        fw_xds_start_reset(&xds_seq);
         cc_calibration_meter(0, 0, 0);
+    }
     if (kind == HAL_SENSOR_TRAINER)
         cc_on_trainer_lost();
     if (cc_bonds_remove(&bonds, (uint8_t)kind))
@@ -951,6 +1043,22 @@ void fw_sensors_tick(uint32_t now_ms)
                 if (S[k].st == SL_UP && L[k].conn != BLE_HS_CONN_HANDLE_NONE && ble_gap_conn_rssi(L[k].conn, &r) == 0)
                     S[k].rssi = r;
             }
+        }
+    }
+    /* XDS start sequence: the 800 ms wait after the CCCD write, the 0x2A55 write, one retry after 3 s. */
+    {
+        fw_xds_act_t act = fw_xds_start_tick(&xds_seq, now_ms);
+        const link_t *p = &L[HAL_SENSOR_POWER];
+        if (act == FW_XDS_ACT_WRITE || act == FW_XDS_ACT_RETRY) {
+            int rc = p->conn == BLE_HS_CONN_HANDLE_NONE || !p->xds_start
+                         ? -1
+                         : ble_gattc_write_flat(p->conn, p->xds_start, FW_XDS_START_CMD, FW_XDS_START_CMD_LEN,
+                                                on_xds_start, NULL);
+            ESP_LOGW(TAG, "power meter (xds): start command %s%s", act == FW_XDS_ACT_RETRY ? "again (no data in 3 s), " : "",
+                     rc == 0 ? "sent" : "could not be sent");
+        } else if (act == FW_XDS_ACT_GIVE_UP) {
+            ESP_LOGW(TAG, "power meter (xds): no data after two start commands; disconnecting");
+            hal_ble_disconnect(HAL_SENSOR_POWER);
         }
     }
     /* Calibration (5.11): indications on the Control Point, then opcode 0x0C. */
