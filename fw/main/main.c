@@ -21,6 +21,7 @@
 #include "cc700/provisional.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "fs_null.h"
@@ -524,6 +525,10 @@ void app_main(void)
         static const char only_cc700 = 1;
         ESP_LOGW(TAG, "FS_EMMC_MODE %d: eMMC read-out only. The screen stays dark; run tools/emmc_dump.py",
                  FS_EMMC_MODE);
+        /* A read-out runs for hours and may keep core 1 busy between its own delays: the task watchdog
+           (panic on, idle tasks watched, sdkconfig.defaults) must not reset it half way. Warn only. */
+        esp_task_wdt_config_t wcfg = {.timeout_ms = 30000, .idle_core_mask = 0, .trigger_panic = false};
+        esp_task_wdt_reconfigure(&wcfg);
         xTaskCreatePinnedToCore(fw_emmc_dump_task, "dump", 8192,
                                 FS_EMMC_MODE == 4 ? (void *)&only_cc700 : NULL, 5, NULL, 1);
         return;

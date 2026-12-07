@@ -42,6 +42,22 @@ static void test_untrusted_reset_reason_discards_a_valid_record(void)
     TEST_ASSERT_EQUAL_UINT8(1, r.strikes);
 }
 
+static void test_deliberate_reset_is_not_a_strike(void)
+{
+    bg_rec_t r;
+    bg_boot_t b;
+    bg_begin(&r, BG_TRUST_FAULT, &b);
+    bg_begin(&r, BG_TRUST_FAULT, &b);
+    bg_begin(&r, BG_TRUST_FAULT, &b);
+    TEST_ASSERT_EQUAL_UINT8(3, r.strikes);
+    bg_begin(&r, BG_TRUST_DELIBERATE, &b); /* flashed over USB: starts counting again */
+    TEST_ASSERT_FALSE(b.safe);
+    TEST_ASSERT_FALSE(b.rec_fresh);
+    TEST_ASSERT_EQUAL_UINT8(3, b.strikes_before);
+    TEST_ASSERT_EQUAL_UINT8(1, r.strikes);
+    TEST_ASSERT_EQUAL_UINT8(0, r.skip_mask);
+}
+
 static void test_corrupt_record_is_discarded(void)
 {
     bg_rec_t r;
@@ -204,5 +220,6 @@ int main(void)
     RUN_TEST(test_stable_boots_never_accumulate_strikes);
     RUN_TEST(test_enter_ignores_invalid_record_and_bad_stage);
     RUN_TEST(test_uptime_threshold_and_names);
+    RUN_TEST(test_deliberate_reset_is_not_a_strike);
     return UNITY_END();
 }

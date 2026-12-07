@@ -60,9 +60,13 @@ uint32_t bg_rec_check(const bg_rec_t *r);   /* check value over every other fiel
 int bg_rec_valid(const bg_rec_t *r);        /* magic, stage in range, reserved 0, check */
 void bg_rec_seal(bg_rec_t *r);              /* recompute r->check */
 
-/* First call of the boot. `trust` is 0 when the reset reason says the RTC memory cannot be believed
- * (power-on, brown-out, deep sleep, unknown): the record is then re-created whatever it holds. Applies
+/* First call of the boot. `trust` is BG_TRUST_NONE when the reset reason says the RTC memory cannot be
+ * believed (power-on, brown-out, deep sleep, unknown): the record is then re-created whatever it holds.
+ * BG_TRUST_FAULT (panic, watchdog, lockup) keeps the strikes; BG_TRUST_DELIBERATE (software restart, reset
+ * pin, USB or JTAG reset, as when the unit is flashed) keeps the record for the log but clears the strikes
+ * and skips, since a reset somebody asked for is not a failed boot. Applies
  * the strike rules, sets the stage to ENTRY, seals the record, and fills *out. */
+enum { BG_TRUST_NONE = 0, BG_TRUST_FAULT = 1, BG_TRUST_DELIBERATE = 2 };
 void bg_begin(bg_rec_t *r, int trust, bg_boot_t *out);
 
 /* Marks the stage being entered. A no-op on an invalid record. */

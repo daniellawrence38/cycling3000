@@ -57,6 +57,10 @@ void bg_begin(bg_rec_t *r, int trust, bg_boot_t *out)
     }
     out->last_stage = r->stage;
     out->strikes_before = r->strikes;
+    if (trust == BG_TRUST_DELIBERATE) {
+        r->strikes = 0;
+        r->skip_mask = 0;
+    }
 
     if (r->strikes >= BG_STRIKE_LIMIT) {
         /* Safe boot. The stage the last boot died in is skipped if it may be, and stays skipped until a

@@ -58,9 +58,12 @@ void fw_boot_begin(void)
     esp_reset_reason_t why = esp_reset_reason();
     /* RTC memory is believed only after a reset that keeps it. Power-on, brown-out, deep sleep and
        "unknown" start a fresh record (the cost of a wrong guess is one strike, never a skip). */
-    int trust = why == ESP_RST_SW || why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
-                why == ESP_RST_TASK_WDT || why == ESP_RST_WDT || why == ESP_RST_EXT ||
-                why == ESP_RST_CPU_LOCKUP || why == ESP_RST_USB || why == ESP_RST_JTAG;
+    int trust = BG_TRUST_NONE;
+    if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT ||
+        why == ESP_RST_CPU_LOCKUP)
+        trust = BG_TRUST_FAULT;
+    else if (why == ESP_RST_SW || why == ESP_RST_EXT || why == ESP_RST_USB || why == ESP_RST_JTAG)
+        trust = BG_TRUST_DELIBERATE; /* flashing resets over USB: never a strike */
     bg_begin(&rec, trust, &boot);
     begun = 1;
     ESP_LOGW(TAG, "reset reason: %s; previous boot's last stage: %s; strikes %u -> %u%s", reset_name(why),
