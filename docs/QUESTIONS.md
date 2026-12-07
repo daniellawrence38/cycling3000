@@ -813,6 +813,15 @@ Default used: as built. Not verified on hardware: never run against the Volt fro
 Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
 Answer:
 
+### Q58 · updating the firmware from the phone (Daniel's request) · open
+Question: Daniel asked on 7 December 2026 for firmware updates from his Android phone. Over-the-air updates were out of scope for v1 (START-HERE rule 4). How should the phone do it?
+Options: (a) BLE over-the-air update: the firmware receives an image and writes it to flash; (b) USB-OTG: the phone is the USB host and talks to the ESP32-S3 ROM bootloader through the unit's USB-Serial/JTAG port, as esptool does from the PC.
+Default used: (b). Built in `android/sync/.../flash/` (pure Kotlin, tested against a simulated ROM) and `android/app/.../usb/` plus a Firmware section on the Unit tab; see `docs/PHONE-FLASH.md`. It writes ota_1 only and never otadata, so it is the same envelope as `tools\fw\flash_app.ps1` up to the verify step; switching otadata and going back to stock stay PC jobs.
+Why (b): BLE OTA needs a writable OTA slot. With ota_1 running, the only other slot is stock ota_0, which an update would overwrite, and it would put flash-write code in the firmware, losing the property proved in Q29 (no flash or eFuse write entry point in the linked image). The firmware is unchanged by (b).
+Not verified: nothing has run on the unit; `:app` has not been compiled (no Android SDK here). Open protocol points are listed in PHONE-FLASH.md.
+Why it matters: first code in the repository that writes to the unit's flash, even though the unit's own firmware still cannot.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

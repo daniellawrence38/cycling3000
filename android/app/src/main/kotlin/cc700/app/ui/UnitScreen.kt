@@ -392,6 +392,9 @@ fun UnitScreen(m: AppModel) {
                 }
             }
         }
+
+        sectionHeader("Firmware")
+        item { FirmwareSection() }
     }
 
     if (forget) {

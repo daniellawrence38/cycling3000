@@ -1314,3 +1314,16 @@ from the unit.
    Volt's floor was about −3 % on the bench).
 2. Load a workout and ride a few steps: ERG should follow each step.
 3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
+
+## Flash from the phone · 7 December 2026
+
+Daniel asked for firmware updates from his phone (Q58). USB-OTG chosen over BLE OTA (see Q58); the firmware is unchanged. Built:
+- **`:sync` `cc700.sync.flash`:** `SerialPort`, SLIP framing, `RomLoader` (SYNC, READ_REG, SPI_ATTACH, SPI_SET_PARAMS, FLASH_BEGIN, FLASH_DATA, FLASH_END, SPI_FLASH_MD5; plain writes, no stub), USB-Serial/JTAG reset sequences, `ImageCheck` (the offline checks of `flash_app.ps1` plus the chip id) and `Flasher` (the only flash address is the private constant 0x7F0000, ota_1).
+- **`:app`:** `UsbCdcPort`, `UsbPermission`, a Firmware section on the Unit tab (pick app.bin, checks, type yes, progress, MD5 result), USB host feature and `usb_device_filter.xml` in the manifest.
+- **Docs:** `docs/PHONE-FLASH.md`.
+
+**Review fix.** Checked against Espressif's esptool 5.7.0 for facts (not code): the reset sequence, 4-byte ROM status, 20-byte FLASH_BEGIN and chip magic were right, but esptool disables the RTC and super watchdogs on an ESP32-S3 over USB-Serial/JTAG, which the first version did not, so a long write could be cut by a watchdog reset. Added WRITE_REG, the watchdog disable before the erase, and clearing force-download before the final reset (`Esp32s3Rtc`).
+
+**Verified.** `gradle :sync:test`: 43 tests, 0 failures (14 new, `FlasherTest`), against a fake ROM over a 16 MB simulated flash that checks checksums, sequence numbers, block sizes and command order and records every erase and write. A full flash leaves the image at 0x7F0000 and every other byte of flash at 0xFF; MD5 mismatch, bad magic, oversize, wrong-chip image, SYNC failure, wrong chip on the device, a dropped link and cancel all fail cleanly before or without writing outside ota_1.
+**Not verified:** nothing has run on the unit or any USB device; `:app` has not been compiled here (no Android SDK); the protocol is from Espressif's public documentation and the fake was written from the same reading. See PHONE-FLASH.md, Not verified.
+
