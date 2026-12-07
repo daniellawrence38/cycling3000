@@ -17,6 +17,7 @@
 #include "board_pins.h"
 #include "cc700/calib.h"
 #include "cc700/core.h"
+#include "boot_guard.h"
 #include "cc700/provisional.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -229,6 +230,7 @@ static void apply_backlight(void)
 
 static void ui_start(uint32_t now)
 {
+    fw_boot_stage(BG_STAGE_DISPLAY);
     if (hal_display_init() != 0)
         ESP_LOGE(TAG, "display did not start: the UI runs but nothing is drawn");
     if (hal_i2c_init() != 0)
@@ -270,8 +272,10 @@ static void ui_start(uint32_t now)
 #if BELL_TONE_FINDER
     tone_label_create();
 #endif
+    fw_boot_stage(BG_STAGE_NRF);
     hal_nrf_start();
     hal_gnss_init();
+    fw_boot_stage(BG_STAGE_UI);
     ui_app_init(cc_fs(), now, &UI_HOOKS);
     ui_app_render();
 }
@@ -281,10 +285,19 @@ static void core_task(void *arg)
 {
     (void)arg;
     uint32_t now = hal_clock_monotonic_ms();
+    fw_boot_watch_this_task(); /* from here a hang in this task resets the unit (boot_guard.c) */
+    fw_boot_stage(BG_STAGE_STORAGE);
 #if FS_EMMC_MODE == 2
-    struct hal_fs *fs = fw_fs_sdmmc();
-    if (fw_fs_sdmmc_mounted())
-        fw_log_file_open();
+    struct hal_fs *fs;
+    if (fw_boot_skip(BG_STAGE_STORAGE)) {
+        fs = fw_fs_null();
+        ESP_LOGE(TAG, "SAFE BOOT: the eMMC is not touched this boot; nothing is saved, and the STORAGE ERROR "
+                      "banner is expected");
+    } else {
+        fs = fw_fs_sdmmc();
+        if (fw_fs_sdmmc_mounted())
+            fw_log_file_open();
+    }
 #else
     struct hal_fs *fs = fw_fs_null();
     ESP_LOGW(TAG, "storage is the null stub (FS_EMMC_MODE %d): nothing is saved, and the STORAGE ERROR "
@@ -296,7 +309,10 @@ static void core_task(void *arg)
     cc_link_host_bind(&host);
     cc_link_init(&link_srv, cc_fs(), &host, link_tx, NULL, 23);
     ui_start(now);
-    fw_link_start();
+    fw_boot_stage(BG_STAGE_BLE);
+    if (!fw_boot_skip(BG_STAGE_BLE))
+        fw_link_start();
+    fw_boot_stage(BG_STAGE_RUN);
 #if MEM_LOG
     fw_mem_log("boot"); /* after the display, LVGL, the UI, the UARTs and NimBLE have all allocated */
     uint32_t next_mem_log = now + 60000;
@@ -308,6 +324,7 @@ static void core_task(void *arg)
 #endif
     for (;;) {
         now = hal_clock_monotonic_ms();
+        fw_boot_tick(now); /* feeds the task watchdog; after 30 s up, clears the strikes */
         if (pending_mtu) {
             cc_link_set_mtu(&link_srv, pending_mtu);
             pending_mtu = 0;
@@ -511,8 +528,10 @@ void app_main(void)
                                 FS_EMMC_MODE == 4 ? (void *)&only_cc700 : NULL, 5, NULL, 1);
         return;
     }
+    fw_boot_begin(); /* reset reason, strikes, safe boot decision (boot_guard.c) */
     fw_log_file_init();
-    fw_sensors_start();
+    if (!fw_boot_skip(BG_STAGE_BLE))
+        fw_sensors_start();
     /* Core 1 for the core task; NimBLE's host runs on core 0 by default. 16 KB stack: the model is
      * static, LVGL's layout recursion is the deepest user. */
     xTaskCreatePinnedToCore(core_task, "core", 16384, NULL, 5, NULL, 1);
