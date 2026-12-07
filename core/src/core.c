@@ -659,6 +659,17 @@ int cc_cmd_set_theme(uint8_t theme)
     return 0;
 }
 
+int cc_cmd_set_ant(uint8_t on)
+{
+    if (on > 1)
+        return -2;
+    if (on == S.prof.ant_on)
+        return 0;
+    S.prof.ant_on = on;
+    cc_profile_save(S.fs, &S.prof, &S.prof_slots);
+    return 0;
+}
+
 int cc_cmd_settings(const cc_settings_t *s)
 {
     S.set.brightness = s->brightness < CC_BRIGHT_N ? s->brightness : S.set.brightness;
@@ -1128,6 +1139,7 @@ static void fill_view(uint32_t now_ms)
     v->ftp = S.set.ftp;
     v->max_hr = S.prof.max_hr;
     v->theme = S.prof.theme;
+    v->ant_on = S.prof.ant_on;
     v->settings = S.set;
     v->ride_id = S.ride_id;
     v->saved_seq = S.saved_seq;

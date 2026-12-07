@@ -9,7 +9,10 @@
  *   - SendPowerOffCmd       (0x42055bac): id 16, e2 02 00 00 00 00 00 00
  *   - SendPowerOnCmd        (0x42055c00): id 16, e2 02 00 00 00 01 00 00
  *   - GNSS power/reset (0x42155f84..0x42155fac): id 16, e2 02 07 00 00 <00=off|01=on|02=reset> 00 00
- *     (the "off" frame is built and pinned by the tests but is NOT sent: Q38 does not approve it) */
+ *     (the "off" frame is built and pinned by the tests but is NOT sent: Q38 does not approve it)
+ *   - ANT+ (docs/NRF-PROTOCOL.md, "ANT+ through the nRF"; QUESTIONS Q61, approved 7 December 2026): open
+ *     channel and close channel (kind 2, id 1), scan start/stop (kind 2, id 16). Sent ONLY while the ANT+
+ *     sensors setting is On (fw/main/ant_mgr.c); with it Off nothing in this group is ever sent. */
 #ifndef FW_NRF_PROTO_H
 #define FW_NRF_PROTO_H
 #include <stddef.h>
@@ -203,6 +206,7 @@ typedef struct {
     fw_nrf_hs_fail_t fail;
     fw_nrf_hs_on_t on;
     uint32_t init_ms, state_ms, last_tx_ms;
+    uint32_t power_on_last_ms;   /* when SendPowerOnCmd was last asked for (valid if power_ons > 0): ANT+ waits 8 s after it */
     uint32_t heard_ms;           /* when the first verified frame arrived; the query window counts from it */
     uint16_t queries, power_ons; /* frames asked for, for the log and the tests */
     uint8_t heard;               /* a verified frame has arrived */
@@ -301,6 +305,72 @@ void fw_gnss_wd_init(fw_gnss_wd_t *w);
 void fw_gnss_wd_arm(fw_gnss_wd_t *w, uint32_t now_ms);
 void fw_gnss_wd_bytes(fw_gnss_wd_t *w, uint32_t now_ms);
 int fw_gnss_wd_tick(fw_gnss_wd_t *w, uint32_t now_ms);
+
+/* ---------------------------------------------------------------- ANT+ through the nRF (Q61)
+ *
+ * The nRF is only the ANT radio; the ESP32 opens and closes channels, scans and decodes the 8-byte pages
+ * (docs/NRF-PROTOCOL.md, "ANT+ through the nRF (external findings)"). Every layout below is from that
+ * section (other people's captures on a C606, never seen on our unit: Unverified), and every outbound
+ * frame is a 16-byte kind 2 command like the ones above. Multi-byte numbers are little endian.
+ *
+ *   open   kind 2 id 1:  17 <devtype> <numLo> <numHi> <trans> 00 <timeoutLo> <timeoutHi>
+ *   close  kind 2 id 1:  17 <devtype> 00 00 00 01 00 00
+ *   scan   kind 2 id 16: E1 02 00 <TLo> <THi> FF 00 00   (T seconds; T = 0 stops it)
+ *   status kind 4 id 1:  17 <devtype> <numLo> <numHi> <trans> <status> 00 00  (3 connected, 4 not
+ *          connected, 5 search timeout). numHi arrives truncated to 0 (pitfall 5): match by device type.
+ *   scan result kind 4 id 16: F3 03 <devtype> <numLo> <numHi> <trans> <rssi> <flag>, flag 0 the scan has
+ *          ended, 1..15 a sensor.
+ *   data   kind 4 id <devtype>: the 8 bytes of one page.
+ * The doc's "5 / 1: 00 00" acknowledgement is ignored: it is always positive (pitfall 7).
+ * Ambiguities settled the safest way (Q61): the open timeout is written as the 16-bit value 25 (seconds,
+ * c606-oss's 0x19); a device number of 0 (a wildcard search) is never built; a scan result's 8-byte form
+ * is taken (c606-oss's 9-byte form cannot be a payload). */
+#define FW_ANT_ID_CHANNEL 1
+#define FW_ANT_ID_SCAN 16 /* the same id as FW_NRF_ID_SENSOR */
+#define FW_ANT_DEV_POWER 11
+#define FW_ANT_DEV_HR 120
+#define FW_ANT_DEV_SC 121
+#define FW_ANT_DEV_CAD 122
+#define FW_ANT_DEV_SPD 123
+#define FW_ANT_OPEN_TIMEOUT_S 25
+#define FW_ANT_SCAN_MAX_S 120 /* the longest scan this firmware asks for */
+
+#define FW_ANT_ST_CONNECTED 3
+#define FW_ANT_ST_NOT_CONNECTED 4
+#define FW_ANT_ST_TIMEOUT 5
+
+/* 1 if t is a device type the nRF forwards data for (11, 120, 121, 122, 123). */
+int fw_ant_devtype_known(uint8_t t);
+/* Open the channel for one known sensor (device type, number 1..65535, transmission type). -1 if the
+ * device type is not 11 or 120 (the only ones this firmware uses), the number is 0 or seconds is 0. */
+int fw_nrf_build_ant_open(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t devtype, uint16_t num, uint8_t trans,
+                          uint16_t timeout_s);
+int fw_nrf_build_ant_close(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t devtype);
+/* seconds 0 stops a scan; otherwise 1..FW_ANT_SCAN_MAX_S. -1 if above that. */
+int fw_nrf_build_ant_scan(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint16_t seconds);
+
+typedef struct {
+    uint8_t devtype;
+    uint16_t num; /* numLo | numHi << 8; numHi is 0 in a channel status */
+    uint8_t trans;
+    uint8_t status;
+} fw_ant_status_t;
+/* kind 4, id 1, payload[0] 0x17, plen >= 8. Returns 0, or -1. */
+int fw_nrf_parse_ant_status(const fw_nrf_frame_t *f, fw_ant_status_t *out);
+
+typedef struct {
+    uint8_t devtype;
+    uint16_t num;
+    uint8_t trans;
+    int8_t rssi;
+    uint8_t flag; /* 0 scan ended, 1..15 a sensor */
+} fw_ant_scan_t;
+/* kind 4, id 16, payload F3 03 ..., plen >= 8. Returns 0, or -1. */
+int fw_nrf_parse_ant_scan(const fw_nrf_frame_t *f, fw_ant_scan_t *out);
+
+/* kind 4, id = a known device type, plen == 8. Returns the device type and points *page at the 8 bytes,
+ * or -1. */
+int fw_nrf_parse_ant_data(const fw_nrf_frame_t *f, const uint8_t **page);
 
 /* Tries to take one frame from the front of buf.
  * Returns the bytes consumed (> 0) and fills *out; FW_NRF_MORE if the frame is not complete yet;

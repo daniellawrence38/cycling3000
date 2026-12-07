@@ -167,6 +167,8 @@ size_t cc_profile_encode(const cc_profile_t *p, uint32_t seq, uint8_t *b)
     cc_put_u32(b + 9, cc_crc32(b, 9));
     b[13] = p->theme < CC_THEME_N ? p->theme : CC_THEME_DARK;
     cc_put_u32(b + 14, cc_crc32(b, 14));
+    b[18] = p->ant_on ? 1 : 0;
+    cc_put_u32(b + 19, cc_crc32(b, 19));
     return CC_PROFILE_LEN;
 }
 
@@ -182,8 +184,11 @@ int cc_profile_decode(const uint8_t *b, size_t len, cc_profile_t *p, uint32_t *s
     /* Out of range falls back to "not set" rather than refusing the record, as settings do */
     if (!cc_max_hr_valid(p->max_hr)) p->max_hr = CC_MAXHR_DEFAULT_BPM;
     /* The theme tail is optional: absent, short, damaged or unknown means dark */
-    if (len >= CC_PROFILE_LEN && cc_get_u32(b + 14) == cc_crc32(b, 14) && b[13] < CC_THEME_N)
+    if (len >= CC_PROFILE_THEME_LEN && cc_get_u32(b + 14) == cc_crc32(b, 14) && b[13] < CC_THEME_N)
         p->theme = b[13];
+    /* The ANT+ tail likewise: absent, short, damaged or not 0/1 means off */
+    if (len >= CC_PROFILE_LEN && cc_get_u32(b + 19) == cc_crc32(b, 19) && b[18] <= 1)
+        p->ant_on = b[18];
     return 1;
 }
 

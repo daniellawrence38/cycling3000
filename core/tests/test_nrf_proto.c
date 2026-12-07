@@ -953,6 +953,184 @@ static void test_gnss_watchdog(void)
     TEST_ASSERT_EQUAL(FW_GNSS_WD_RESET, fw_gnss_wd_tick(&w, 0xFFFFF000u + 5100u));
 }
 
+
+/* ------------------------------------------------------------------ ANT+ (Q61)
+ * Every frame is pinned whole, CRC included. The expected bytes were computed with an independent
+ * CRC-16/XMODEM (Python), from the payload layouts of docs/NRF-PROTOCOL.md "ANT+ through the nRF". They
+ * are NOT captures from our unit. */
+static const uint8_t A_OPEN_PM[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x01, 0x17, 0x0b, 0x39, 0x30, 0x05, 0x00, 0x19, 0x00, 0xf4, 0xe2};
+static const uint8_t A_OPEN_HR[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x01, 0x17, 0x78, 0xd2, 0x04, 0x01, 0x00, 0x19, 0x00, 0x94, 0xb9};
+static const uint8_t A_OPEN_HR_BIG[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x01, 0x17, 0x78, 0x34, 0xfe, 0x81, 0x00, 0x19, 0x00, 0x8d, 0x1b};
+static const uint8_t A_CLOSE_PM[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x01, 0x17, 0x0b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0xea, 0xbb};
+static const uint8_t A_CLOSE_HR[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x01, 0x17, 0x78, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x09, 0xe7};
+static const uint8_t A_SCAN_30[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe1, 0x02, 0x00, 0x1e, 0x00, 0xff, 0x00, 0x00, 0x1c, 0xd6};
+static const uint8_t A_SCAN_0[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe1, 0x02, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0xee, 0x1d};
+static const uint8_t A_SCAN_120[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x10, 0xe1, 0x02, 0x00, 0x78, 0x00, 0xff, 0x00, 0x00, 0x45, 0x02};
+static const uint8_t A_ST_PM_CONN[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x01, 0x17, 0x0b, 0x39, 0x00, 0x05, 0x03, 0x00, 0x00, 0x1e, 0x7d};
+static const uint8_t A_ST_HR_NOTCONN[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x01, 0x17, 0x78, 0xd2, 0x00, 0x01, 0x04, 0x00, 0x00, 0x06, 0x26};
+static const uint8_t A_ST_HR_TIMEOUT[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x01, 0x17, 0x78, 0xd2, 0x00, 0x01, 0x05, 0x00, 0x00, 0x36, 0x11};
+static const uint8_t A_SCR_PM[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x10, 0xf3, 0x03, 0x0b, 0x39, 0x30, 0x05, 0xc4, 0x01, 0xd9, 0xc1};
+static const uint8_t A_SCR_HR[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x10, 0xf3, 0x03, 0x78, 0xd2, 0x04, 0x01, 0xb0, 0x03, 0x51, 0x43};
+static const uint8_t A_SCR_END[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x10, 0xf3, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0xab};
+static const uint8_t A_DATA_HR[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x78, 0x84, 0x00, 0x00, 0x00, 0x40, 0x12, 0x21, 0x48, 0x89, 0x6a};
+static const uint8_t A_DATA_PM[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x04, 0x0b, 0x10, 0x07, 0x80, 0x5a, 0x10, 0x20, 0xc8, 0x00, 0xae, 0x00};
+
+static void test_ant_builders_pinned_whole(void)
+{
+    uint8_t b[FW_NRF_CMD_FRAME_LEN];
+    fw_nrf_frame_t f;
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_open(b, FW_ANT_DEV_POWER, 12345, 5, FW_ANT_OPEN_TIMEOUT_S));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_OPEN_PM, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(b, 16, &f)); /* our own parser accepts it: CRC and length */
+    TEST_ASSERT_EQUAL(FW_NRF_KIND_CMD, f.kind);
+    TEST_ASSERT_EQUAL(1, f.id);
+    TEST_ASSERT_EQUAL(8, f.plen);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_open(b, FW_ANT_DEV_HR, 1234, 1, 25));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_OPEN_HR, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_open(b, FW_ANT_DEV_HR, 0xFE34, 0x81, 25)); /* number high byte kept */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_OPEN_HR_BIG, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_close(b, FW_ANT_DEV_POWER));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_CLOSE_PM, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_close(b, FW_ANT_DEV_HR));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_CLOSE_HR, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_scan(b, 30));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_SCAN_30, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_scan(b, 0)); /* T = 0 stops */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_SCAN_0, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_scan(b, FW_ANT_SCAN_MAX_S));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_SCAN_120, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(b, 16, &f));
+    TEST_ASSERT_EQUAL(FW_NRF_ID_SENSOR, f.id); /* the scan rides id 16, as the e2 commands do */
+    /* refused: a wildcard number, a zero timeout, a device type this firmware does not use, a long scan */
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_open(b, FW_ANT_DEV_POWER, 0, 5, 25));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_open(b, FW_ANT_DEV_POWER, 1, 5, 0));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_open(b, FW_ANT_DEV_SC, 1, 5, 25));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_open(b, 17, 1, 5, 25));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_close(b, 34));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_scan(b, FW_ANT_SCAN_MAX_S + 1));
+}
+
+static fw_nrf_frame_t ant_mk(uint8_t kind, uint8_t id, const uint8_t *p, size_t n)
+{
+    fw_nrf_frame_t f = {.kind = kind, .id = id, .payload = p, .plen = n};
+    return f;
+}
+
+static void test_ant_status_parser(void)
+{
+    fw_nrf_frame_t f;
+    fw_ant_status_t st;
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_ST_PM_CONN, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_status(&f, &st));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_POWER, st.devtype);
+    TEST_ASSERT_EQUAL_UINT16(0x39, st.num); /* high byte truncated to zero by the nRF (pitfall 5) */
+    TEST_ASSERT_EQUAL(5, st.trans);
+    TEST_ASSERT_EQUAL(FW_ANT_ST_CONNECTED, st.status);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_ST_HR_NOTCONN, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_status(&f, &st));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_HR, st.devtype);
+    TEST_ASSERT_EQUAL(FW_ANT_ST_NOT_CONNECTED, st.status);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_ST_HR_TIMEOUT, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_status(&f, &st));
+    TEST_ASSERT_EQUAL(FW_ANT_ST_TIMEOUT, st.status);
+    /* not a status: our own open (kind 2), the slave-mode reply (id 1, other tag), a short one */
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_OPEN_PM, 16, &f));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_status(&f, &st));
+    static const uint8_t slave[8] = {0x24, 0x01, 0, 0, 0, 1, 0, 0};
+    f = ant_mk(4, 1, slave, 8);
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_status(&f, &st));
+    static const uint8_t shortp[7] = {0x17, 120, 1, 0, 1, 3, 0};
+    f = ant_mk(4, 1, shortp, 7);
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_status(&f, &st));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_status(NULL, &st));
+    /* and a status is not mistaken for the slave mode or version by the existing parsers */
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_ST_PM_CONN, 16, &f));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_slave_mode(&f));
+    fw_nrf_version_t v;
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_version(&f, &v));
+}
+
+static void test_ant_scan_result_parser(void)
+{
+    fw_nrf_frame_t f;
+    fw_ant_scan_t r;
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_SCR_PM, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_scan(&f, &r));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_POWER, r.devtype);
+    TEST_ASSERT_EQUAL_UINT16(12345, r.num); /* the scan result carries the high byte correctly */
+    TEST_ASSERT_EQUAL(5, r.trans);
+    TEST_ASSERT_EQUAL(-60, r.rssi);
+    TEST_ASSERT_EQUAL(1, r.flag);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_SCR_HR, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_scan(&f, &r));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_HR, r.devtype);
+    TEST_ASSERT_EQUAL_UINT16(1234, r.num);
+    TEST_ASSERT_EQUAL(-80, r.rssi);
+    TEST_ASSERT_EQUAL(3, r.flag);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_SCR_END, 16, &f));
+    TEST_ASSERT_EQUAL(0, fw_nrf_parse_ant_scan(&f, &r));
+    TEST_ASSERT_EQUAL(0, r.flag);
+    /* the existing id 16 sub-tags are not scan results, and a scan result is none of them */
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(F_BARO, 16, &f));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_scan(&f, &r));
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_SCR_PM, 16, &f));
+    fw_nrf_baro_t b;
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_baro(&f, &b));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_power_event_code(&f));
+    /* our own scan command (kind 2) is not a result */
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_SCAN_30, 16, &f));
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_scan(&f, &r));
+}
+
+static void test_ant_data_parser(void)
+{
+    fw_nrf_frame_t f;
+    const uint8_t *pg = NULL;
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_DATA_HR, 16, &f));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_HR, fw_nrf_parse_ant_data(&f, &pg));
+    TEST_ASSERT_EQUAL_HEX8(0x84, pg[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x48, pg[7]);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(A_DATA_PM, 16, &f));
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_POWER, fw_nrf_parse_ant_data(&f, &pg));
+    TEST_ASSERT_EQUAL_HEX8(0x10, pg[0]);
+    /* ids that are not ANT device types are not data: 0, 1, 16 (all seen), 17, 34, 40, 128 (not used) */
+    static const uint8_t pl[8] = {0x10, 0, 0, 0, 0, 0, 0, 0};
+    const uint8_t ids[] = {0, 1, 16, 17, 34, 40, 128};
+    for (unsigned i = 0; i < sizeof ids; i++) {
+        f = ant_mk(4, ids[i], pl, 8);
+        TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_data(&f, &pg));
+    }
+    for (uint8_t t = 121; t <= 123; t++) {
+        f = ant_mk(4, t, pl, 8);
+        TEST_ASSERT_EQUAL(t, fw_nrf_parse_ant_data(&f, &pg)); /* known types; nothing decodes them */
+    }
+    /* wrong kind or length */
+    f = ant_mk(2, 120, pl, 8);
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_data(&f, &pg));
+    static const uint8_t pl12[12] = {0};
+    f = ant_mk(4, 120, pl, 7);
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_data(&f, &pg));
+    f = ant_mk(4, 120, pl12, 12);
+    TEST_ASSERT_EQUAL(-1, fw_nrf_parse_ant_data(&f, &pg));
+}
+
+static void test_handshake_exposes_power_on_time(void)
+{
+    fw_nrf_hs_t hs;
+    fw_nrf_hs_init(&hs, 0);
+    fw_nrf_frame_t f;
+    static const uint8_t app[8] = {0x24, 0x01, 0, 0, 0, FW_NRF_SLAVE_APP, 0, 0};
+    f = ant_mk(4, 1, app, 8);
+    int tx = fw_nrf_hs_step(&hs, 1000, &f); /* the reply moves to POWER_ON and sends at once */
+    TEST_ASSERT_EQUAL(FW_NRF_HS_TX_POWER_ON, tx);
+    TEST_ASSERT_EQUAL_UINT32(1000, hs.power_on_last_ms);
+    TEST_ASSERT_EQUAL(FW_NRF_HS_TX_NONE, fw_nrf_hs_step(&hs, 1050, NULL));
+    TEST_ASSERT_EQUAL_UINT32(1000, hs.power_on_last_ms);
+    tx = fw_nrf_hs_step(&hs, 1200, NULL);
+    TEST_ASSERT_EQUAL(FW_NRF_HS_TX_POWER_ON, tx);
+    TEST_ASSERT_EQUAL_UINT32(1200, hs.power_on_last_ms); /* the LAST one counts */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -981,5 +1159,10 @@ int main(void)
     RUN_TEST(test_wake_needs_a_fresh_press);
     RUN_TEST(test_wake_other_paths);
     RUN_TEST(test_gnss_watchdog);
+    RUN_TEST(test_ant_builders_pinned_whole);
+    RUN_TEST(test_ant_status_parser);
+    RUN_TEST(test_ant_scan_result_parser);
+    RUN_TEST(test_ant_data_parser);
+    RUN_TEST(test_handshake_exposes_power_on_time);
     return UNITY_END();
 }

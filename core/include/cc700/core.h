@@ -107,6 +107,7 @@ typedef struct {
     uint16_t ftp;
     uint16_t max_hr;                  /* bpm, CC_MAXHR_OFF (0) when not set (QUESTIONS Q47) */
     uint8_t theme;                    /* CC_THEME_DARK or CC_THEME_LIGHT (settings.h), stored in the profile */
+    uint8_t ant_on;                   /* ANT+ sensors setting, 0 off (default), stored in the profile (Q61) */
     cc_settings_t settings;
     uint32_t ride_id;
     int ride_count;
@@ -183,6 +184,9 @@ int cc_cmd_set_ftp(uint16_t ftp);                         /* stopped only; 0 on 
 int cc_cmd_set_max_hr(uint16_t bpm);
 /* Sets the display theme (CC_THEME_*). Allowed in any state. Returns 0, or -2 if theme is unknown. */
 int cc_cmd_set_theme(uint8_t theme);
+/* Sets the ANT+ sensors setting (0 off, 1 on; QUESTIONS Q61), stored in the profile. Allowed in any state.
+ * Returns 0, or -2 if on is not 0 or 1. The firmware reads it back through cc_view()->ant_on. */
+int cc_cmd_set_ant(uint8_t on);
 int cc_cmd_settings(const cc_settings_t *s);              /* brightness, screen off, units, auto-pause */
 int cc_cmd_load_workout(const uint8_t id[8]);
 int cc_cmd_load_route(const uint8_t id[8]);
