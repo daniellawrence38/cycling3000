@@ -137,8 +137,10 @@ speed and cadence, heart rate, power meters that speak ANT+ only, radar and shif
 BLE-only `sensors.c` can reach. What it would cost: a channel manager in the HAL, page decoders in
 `core/`, a pairing UI, and a capture session to check every frame on our unit first, since none of it has
 been seen here, and the sources' ANT+ work was on a C606 (c606-oss's CC700 Pro section says ANT+ was not
-yet checked). **Out of v1 scope (rule 4) until Daniel decides.** Any code is to be written from the
-documented facts, never from c606-oss's source. Relates to Q34.
+yet checked). **Built 7 December 2026** (Daniel approved it behind a setting that defaults to Off; see Q61): heart
+rate and bicycle power over ANT+, with pairing from Add sensor, written from the documented facts and the
+public device profiles, never from c606-oss's source. Still to do from this idea: speed and cadence
+sensors (no core input for them), radar, shifting and lights, and the bench check on the unit. Relates to Q34.
 
 ### I15 · Host A-GNSS assistance, delivered by the phone
 The receiver is slow to a first fix from cold. c606-oss documents a host route that avoids the stock

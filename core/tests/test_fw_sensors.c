@@ -236,9 +236,46 @@ static void test_adv_csc_mfr_and_dump(void)
     TEST_ASSERT_FALSE(fw_scan_should_dump(e, 0));
 }
 
+/* ANT+ bond identity helpers (Q61) */
+static void test_ant_bond_helpers(void)
+{
+    uint8_t a[6];
+    fw_ant_addr_pack(a, 11, 54321, 5);
+    const uint8_t want[6] = {11, 0x31, 0xD4, 5, 0, 0};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, a, 6);
+    uint8_t dt, tr;
+    uint16_t num;
+    fw_ant_addr_unpack(a, &dt, &num, &tr);
+    TEST_ASSERT_EQUAL(11, dt);
+    TEST_ASSERT_EQUAL_UINT16(54321, num);
+    TEST_ASSERT_EQUAL(5, tr);
+    TEST_ASSERT_EQUAL(FW_KIND_POWER, fw_ant_kind_of_devtype(11));
+    TEST_ASSERT_EQUAL(FW_KIND_HR, fw_ant_kind_of_devtype(120));
+    TEST_ASSERT_EQUAL(0, fw_ant_kind_of_devtype(121));
+    TEST_ASSERT_EQUAL(0, fw_ant_kind_of_devtype(17));
+    char n[24], id[8];
+    fw_ant_label(11, n, sizeof n);
+    TEST_ASSERT_EQUAL_STRING("ANT+ power", n);
+    fw_ant_label(120, n, sizeof n);
+    TEST_ASSERT_EQUAL_STRING("ANT+ HR", n);
+    fw_ant_label(40, n, sizeof n);
+    TEST_ASSERT_EQUAL_STRING("ANT+", n);
+    fw_ant_num_str(65535, id);
+    TEST_ASSERT_EQUAL_STRING("65535", id);
+    fw_ant_num_str(7, id);
+    TEST_ASSERT_EQUAL_STRING("7", id);
+    /* the Add sensor row label the rider reads: "ANT+ HR 12345" */
+    char row[48];
+    fw_ant_label(120, n, sizeof n);
+    fw_ant_num_str(12345, id);
+    snprintf(row, sizeof row, "%s %s", n, id);
+    TEST_ASSERT_EQUAL_STRING("ANT+ HR 12345", row);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_ant_bond_helpers);
     RUN_TEST(test_adv_csc_mfr_and_dump);
     RUN_TEST(test_adv_uuid_lists_and_names);
     RUN_TEST(test_scan_merges_reports_and_announces);

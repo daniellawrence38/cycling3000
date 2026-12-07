@@ -81,9 +81,20 @@
  *     the core's bell_seq changes. Only in RUNNING with the unit really on, never during a power-off,
  *     at most one per 300 ms.
  *
+ * And, ONLY while the ANT+ sensors setting is On (QUESTIONS Q61, approved 7 December 2026; default Off,
+ * and with it Off none of the following is ever sent, byte for byte the firmware as before), through
+ * hal_nrf_ant_send(), which uses the same lock, the same 115200-only rule and the same power-off rule:
+ *   ANT open channel (kind 2, id 1, 17 <devtype> <numLo> <numHi> <trans> 00 19 00): a bonded ANT+ sensor,
+ *     once the handshake is RUNNING and 8 s after our power-on command, once per channel, then again
+ *     only after a search timeout and a back-off of 30 s or more.
+ *   ANT close channel (kind 2, id 1, 17 <devtype> 00 00 00 01 00 00): for a channel this boot opened,
+ *     when the sensor is forgotten or replaced, the setting goes Off, or Add sensor needs the radio to
+ *     scan. Never at boot.
+ *   ANT scan (kind 2, id 16, e1 02 00 <T> 00 ff 00 00, T = 30 s) and scan stop (T = 0): only while
+ *     Add sensor is open, and the stop when it closes (or the setting goes Off).
  * Not sent, though nrf_proto.c can build it: GNSS power-off (the vendor sends none on the power-off
- * path, and Q38 does not approve it). Never sent: SendCheckPowerOnReasonCmd, anything to
- * the ANT+ side, anything on UART0 to the GNSS receiver ($PAIR is not approved).
+ * path, and Q38 does not approve it). Never sent: SendCheckPowerOnReasonCmd, any ANT+ frame while the
+ * setting is Off, anything on UART0 to the GNSS receiver ($PAIR is not approved).
  *
  * This runs in its own low-priority task on core 0. The core task owns the core, the link and LVGL
  * and must not be made to wait on a serial line that may be silent for thirteen seconds at a time.
@@ -92,6 +103,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ant_esp.h"
 #include "board_pins.h"
 #include "driver/uart.h"
 #include "esp_log.h"
@@ -302,6 +314,40 @@ static int nrf_tx(int what, uint8_t arg)
         ESP_LOGE(TAG, "%s not sent (port at %" PRIu32 " baud, power-off %s)", FRAME_NAME[what], port_baud,
                  power_off_active ? "active" : "not active");
     return rc;
+}
+
+/* Sends one ANT+ frame the manager (ant_mgr.c, only ever while the ANT+ sensors setting is On, Q61) has
+ * built: the same lock, the same 115200-only rule and the same power-off rule as nrf_tx(), plus two
+ * checks of its own: the handshake must be RUNNING, and the frame must be one of the ANT frames
+ * (kind 2: id 1 with payload 0x17, or id 16 with payload 0xE1), so this path cannot be used to send
+ * anything else. Returns 0 if the whole frame was queued, -1 if not. */
+int hal_nrf_ant_send(const uint8_t frame[FW_NRF_CMD_FRAME_LEN])
+{
+    if (!nrf_uart_up || !tx_lock || hs.state != FW_NRF_HS_RUNNING)
+        return -1;
+    int is_ant = frame[0] == FW_NRF_SYNC && frame[2] == FW_NRF_SYNC2 && frame[4] == FW_NRF_KIND_CMD &&
+                 ((frame[5] == FW_ANT_ID_CHANNEL && frame[6] == 0x17) || (frame[5] == FW_ANT_ID_SCAN && frame[6] == 0xE1));
+    if (!is_ant)
+        return -1;
+    int rc = -1;
+    xSemaphoreTake(tx_lock, portMAX_DELAY);
+    if (port_baud == NRF_TX_BAUD && !power_off_active && uart_write_bytes(UART_NRF_PORT, frame, FW_NRF_CMD_FRAME_LEN) == FW_NRF_CMD_FRAME_LEN)
+        rc = 0;
+    xSemaphoreGive(tx_lock);
+    return rc;
+}
+
+/* One step of the ANT+ manager (ant_esp.c), on every pass of the nRF task like hs_run(NULL). It may send
+ * only when the handshake is RUNNING with the sensor side on, the unit is not just charging, no
+ * power-off has begun and the port is at 115200; ant_mgr_step adds the 8 s after our power-on command
+ * (pitfall 2). With the ANT+ setting Off it sends nothing, whatever this says. */
+static void ant_run(void)
+{
+    int running = hs.state == FW_NRF_HS_RUNNING && (hs.manual || hs.sensors) && !hal_nrf_charge_only() &&
+                  !power_off_active && port_baud == NRF_TX_BAUD;
+    /* the time our power-on command was last sent; if none was (the nRF was already on), the boot */
+    uint32_t ref = hs.power_ons ? hs.power_on_last_ms : hs.init_ms;
+    fw_ant_tick(running, ref);
 }
 
 /* One step of the boot handshake: f is a verified frame, or NULL for a timing-only call. */
@@ -558,6 +604,7 @@ int hal_input_poll(hal_input_event_t *ev)
 static void consume(const fw_nrf_frame_t *f)
 {
     hs_run(f);
+    fw_ant_on_frame(f); /* returns at once while the ANT+ setting is Off */
     uint32_t now_c = hal_clock_monotonic_ms();
 
     /* Power events are rare (one at each power change); every one is logged, so a capture shows what
@@ -936,6 +983,7 @@ static uint32_t listen_at(uint32_t baud, uint32_t ms, int keep)
         fw_nrf_edge_t lost[FW_NRF_KEYS];
         push_edges(lost, fw_nrf_keys_tick(&key_state, now_l, lost));
         hs_run(NULL);
+        ant_run();
         if (n <= 0)
             continue;
         bytes += (uint32_t)n;

@@ -467,6 +467,42 @@ static void f_hrg_empty(ui_model_t *m)
     m->hr_paired = 0;
 }
 
+/* ------------------------------------------------------------------ ANT+ sensors (Q61), not boards:
+   the same screens with the setting On, an ANT+ strap and meter in the lists, and with it Off */
+static void f_add_ant(ui_model_t *m)
+{
+    f_list(m);
+    m->v.ant_on = 1;
+    m->scanning = 1;
+    ui_scan_item_t s[3] = {{"PM500", "7C2E", 1, 3, {0x2E, 0x7C}, 0}, {"ANT+ power", "54321", 1, 2, {11, 0x31, 0xD4, 5}, CC_BOND_ADDR_ANT},
+                           {"ANT+ HR", "12345", 2, 4, {120, 0x39, 0x30, 1}, CC_BOND_ADDR_ANT}};
+    memcpy(m->scan, s, sizeof s);
+    m->n_scan = 3;
+}
+static void f_sensors_ant(ui_model_t *m)
+{
+    f_list(m);
+    m->v.ant_on = 1;
+    set_str(m->pm_name, sizeof m->pm_name, "ANT+ power");
+    set_str(m->pm_id4, sizeof m->pm_id4, "54321");
+    set_str(m->hr_name, sizeof m->hr_name, "ANT+ HR");
+    set_str(m->hr_id4, sizeof m->hr_id4, "12345");
+}
+static void f_sensors_ant_off(ui_model_t *m)
+{
+    f_sensors_ant(m);
+    m->v.ant_on = 0;
+    m->v.power_state = CC_SENS_OFF;
+    m->v.hr_state = CC_SENS_OFF;
+}
+static void f_settings_ant(ui_model_t *m)
+{
+    f_list(m);
+    m->v.ant_on = 1;
+    m->scroll = 3; /* the ANT+ row is the sixth: scrolled so it shows */
+    m->focus = 5;
+}
+
 /* ------------------------------------------------------------------ light (daylight) theme, not boards:
    the same fixtures with the theme set, to compare against the dark screenshots */
 static void f_main_lt(ui_model_t *m) { f_main(m); m->v.theme = CC_THEME_LIGHT; }
@@ -569,6 +605,11 @@ const ui_scenario_t ui_scenarios[] = {
     {"MaxHr", "changed", SCR_MAX_HR, f_maxhr_ch},
     {"MaxHr", "off", SCR_MAX_HR, f_maxhr_off},
     {"MaxHr", "turnoff", SCR_MAX_HR, f_maxhr_to_off},
+    /* ANT+ sensors (QUESTIONS Q61) */
+    {"AddSensor", "ant_only", SCR_ADD_SENSOR, f_add_ant},
+    {"Sensors", "ant_on", SCR_SENSORS, f_sensors_ant},
+    {"Sensors", "ant_off", SCR_SENSORS, f_sensors_ant_off},
+    {"Settings", "ant_on", SCR_SETTINGS, f_settings_ant},
     /* light theme variants (board name as the dark screen, scenario light_*) */
     {"Main", "light_only", SCR_MAIN, f_main_lt},
     {"Main", "light_hrzones", SCR_MAIN, f_main_hrz_lt},

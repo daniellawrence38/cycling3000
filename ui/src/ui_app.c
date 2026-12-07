@@ -249,7 +249,8 @@ static void fill_model(void)
                that is asleep is still paired and shows as searching. */
             m->pm_paired = U.hooks.sensor_saved(1, m->pm_name, (int)sizeof m->pm_name, m->pm_id4,
                                                 (int)sizeof m->pm_id4, NULL);
-            m->hr_paired = U.hooks.sensor_saved(2, NULL, 0, m->hr_id4, (int)sizeof m->hr_id4, &m->hr_bars);
+            m->hr_paired = U.hooks.sensor_saved(2, m->hr_name, (int)sizeof m->hr_name, m->hr_id4,
+                                                (int)sizeof m->hr_id4, &m->hr_bars);
             m->trn_offer = 1;
             m->trn_paired = U.hooks.sensor_saved(3, m->trn_name, (int)sizeof m->trn_name, m->trn_id4,
                                                  (int)sizeof m->trn_id4, NULL);
@@ -586,6 +587,7 @@ static void activate(void)
         case 2: s.units = (uint8_t)((s.units + 1) % CC_UNITS_N); break;
         case 3: s.autopause = !s.autopause; break;
         case 4: cc_cmd_set_theme(m->v.theme == CC_THEME_LIGHT ? CC_THEME_DARK : CC_THEME_LIGHT); break;
+        case 5: cc_cmd_set_ant(m->v.ant_on ? 0 : 1); break; /* ANT+ sensors (Q61): the firmware follows cc_view()->ant_on */
         default: break;
         }
         cc_cmd_settings(&s);

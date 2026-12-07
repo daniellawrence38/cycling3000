@@ -331,3 +331,38 @@ uint16_t fw_dsc_owner(const uint16_t *vals, int n, uint16_t dsc_handle)
             best = vals[i];
     return best;
 }
+
+/* ------------------------------------------------------------------ ANT+ bonds */
+void fw_ant_addr_pack(uint8_t addr[6], uint8_t devtype, uint16_t num, uint8_t trans)
+{
+    addr[0] = devtype;
+    addr[1] = (uint8_t)(num & 0xFFu);
+    addr[2] = (uint8_t)(num >> 8);
+    addr[3] = trans;
+    addr[4] = 0;
+    addr[5] = 0;
+}
+
+void fw_ant_addr_unpack(const uint8_t addr[6], uint8_t *devtype, uint16_t *num, uint8_t *trans)
+{
+    *devtype = addr[0];
+    *num = (uint16_t)(addr[1] | (addr[2] << 8));
+    *trans = addr[3];
+}
+
+int fw_ant_kind_of_devtype(uint8_t devtype)
+{
+    return devtype == 11 ? FW_KIND_POWER : devtype == 120 ? FW_KIND_HR : 0;
+}
+
+void fw_ant_label(uint8_t devtype, char *out, size_t cap)
+{
+    if (!cap)
+        return;
+    snprintf(out, cap, "%s", devtype == 11 ? "ANT+ power" : devtype == 120 ? "ANT+ HR" : "ANT+");
+}
+
+void fw_ant_num_str(uint16_t num, char out[8])
+{
+    snprintf(out, 8, "%u", (unsigned)num);
+}

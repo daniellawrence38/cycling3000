@@ -22,3 +22,5 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")
 # The phone link's IDF-free helpers (host-tested by core/tests/test_fw_phone_bond.c). Kept off the SRCS
 # line above so that branches adding sources there merge without a conflict.
 target_sources(${COMPONENT_LIB} PRIVATE phone_bond.c link_trace.c boot_logic.c boot_guard.c)
+# ANT+ sensors (QUESTIONS Q61): the pure page decoders and manager, and the glue to the nRF task.
+target_sources(${COMPONENT_LIB} PRIVATE ant_pages.c ant_mgr.c ant_esp.c)

@@ -582,8 +582,11 @@ GNSS receiver), and `0xE2 0x01` is the buzzer. Our firmware sends only `SendPowe
 # ANT+ through the nRF (external findings)
 
 6 December 2026, from `docs/EXTERNAL-REVIEW.md`. **Everything in this section is from other people's
-projects and is unverified on our unit.** None of it was run here, none of it has been seen on our link,
-and our firmware sends no ANT+ frame (ANT+ is out of v1 scope; `IDEAS.md` I14). Each fact says which
+projects and is unverified on our unit.** None of it was run here and none of it has been seen on our link. **Update, 7 December 2026:** Daniel
+approved ANT+ behind a setting (default Off), and the firmware now sends the four frames below (open
+channel, close channel, scan, scan stop) **only while that setting is On**; with it Off it sends no ANT+
+frame, as before. The design, the rules taken from the pitfalls and the bench checks are in
+`QUESTIONS.md` Q61; `fw/main/ant_mgr.c` is the manager and `IDEAS.md` I14 says it was built. Each fact says which
 project and file it came from and whether that project's unit was a C606 or a CC700. A C606 is a
 different SKU, so a C606 fact is not a CC700 fact.
 

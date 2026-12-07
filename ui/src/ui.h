@@ -43,9 +43,10 @@ int ui_theme(void);
 uint32_t ui_rgb(uint32_t dark_hex);
 lv_color_t ui_col(uint32_t dark_hex);
 
-/* Settings rows: Brightness, Screen off, Units, Auto-pause, Theme, then Time zone and Firmware (read-only) */
-#define SET_ROWS 7
-#define SET_CYCLIC 5
+/* Settings rows: Brightness, Screen off, Units, Auto-pause, Theme, ANT+ sensors (Q61), then Time zone and
+   Firmware (read-only) */
+#define SET_ROWS 8
+#define SET_CYCLIC 6
 
 /* ------------------------------------------------------------------ the model */
 #define UI_MAX_LIST 24
@@ -100,7 +101,7 @@ typedef struct {
     ui_ride_item_t summary_ride; cc_fit_summary_t summary; int summary_uploaded; int summary_from_history;
     /* sensors */
     int pm_paired, hr_paired;
-    char pm_name[24], pm_id4[8], hr_id4[8];
+    char pm_name[24], pm_id4[8], hr_name[24], hr_id4[8];
     ui_scan_item_t scan[4]; int n_scan; int scanning;
     int forget_kind;             /* the sensor Confirm "forgetsensor" is about: 2 heart rate, 3 trainer, else power */
     /* smart trainer (QUESTIONS Q57): trn_offer is 1 where trainers can be paired (the firmware's

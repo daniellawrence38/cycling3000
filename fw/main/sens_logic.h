@@ -128,6 +128,19 @@ int fw_scan_kind(uint8_t kinds, uint8_t want_mask);
  * moves under the rider's finger as signal strengths change). Returns how many, at most max. */
 int fw_scan_visible(const fw_scan_list_t *l, uint8_t want_mask, int *idx, int max);
 
+/* ------------------------------------------------------------------ ANT+ bonds (QUESTIONS Q61)
+ * An ANT+ sensor is saved in the same bond record as a BLE one: kind 1 or 2, addr_type CC_BOND_ADDR_ANT
+ * (settings.h), and the six address bytes carry the ANT identity: devtype, device number low byte and
+ * high byte, transmission type, 0, 0. */
+void fw_ant_addr_pack(uint8_t addr[6], uint8_t devtype, uint16_t num, uint8_t trans);
+void fw_ant_addr_unpack(const uint8_t addr[6], uint8_t *devtype, uint16_t *num, uint8_t *trans);
+/* The bond kind of an ANT+ device type: 1 for 11 (power), 2 for 120 (heart rate), 0 for anything else. */
+int fw_ant_kind_of_devtype(uint8_t devtype);
+/* "ANT+ power" or "ANT+ HR" for the Add sensor row and the saved name; "ANT+" for anything else. */
+void fw_ant_label(uint8_t devtype, char *out, size_t cap);
+/* The device number in decimal, "54321": the identity shown where a BLE sensor shows its last four hex digits. */
+void fw_ant_num_str(uint16_t num, char out[8]);
+
 /* ------------------------------------------------------------------ small helpers */
 int fw_rssi_bars(int rssi);                                /* 1 to 4 (the Add sensor rows) */
 void fw_addr_id4(const uint8_t addr[6], char out[5]);      /* last four hex digits, "7C2E" */

@@ -111,6 +111,40 @@ static void test_power_cut_every_byte(void)
     }
 }
 
+/* An ANT+ sensor is an ordinary bond with addr_type CC_BOND_ADDR_ANT (Q61): the file format is unchanged, it
+   round-trips, and one bond per kind means a BLE bond of the same kind is replaced by it and the reverse. */
+static void test_ant_bonds_use_the_existing_format(void)
+{
+    cc_bonds_t b, r;
+    cc_slots_t sl;
+    memset(&b, 0, sizeof b);
+    cc_bond_t ble = {1, 0, {0xB9, 0x41, 3, 4, 5, 6}, "PM500"};
+    cc_bond_t ant_pm = {1, CC_BOND_ADDR_ANT, {11, 0x31, 0xD4, 5, 0, 0}, "ANT+ power"};
+    cc_bond_t ant_hr = {2, CC_BOND_ADDR_ANT, {120, 0x39, 0x30, 1, 0, 0}, "ANT+ HR"};
+    TEST_ASSERT_TRUE(CC_BOND_ADDR_ANT > 3); /* BLE address types are 0..3 */
+    TEST_ASSERT_EQUAL_INT(0, cc_bonds_put(&b, &ble));
+    TEST_ASSERT_EQUAL_INT(0, cc_bonds_put(&b, &ant_hr));
+    TEST_ASSERT_EQUAL_INT(0, cc_bonds_save(fs, &b, &sl));
+    TEST_ASSERT_EQUAL_INT(1, cc_bonds_load(fs, &r, &sl));
+    TEST_ASSERT_EQUAL_UINT8(2, r.count);
+    const cc_bond_t *h = cc_bonds_find(&r, 2);
+    TEST_ASSERT_NOT_NULL(h);
+    TEST_ASSERT_EQUAL_UINT8(CC_BOND_ADDR_ANT, h->addr_type);
+    TEST_ASSERT_EQUAL_UINT8(120, h->addr[0]);
+    TEST_ASSERT_EQUAL_STRING("ANT+ HR", h->name);
+    TEST_ASSERT_EQUAL_UINT8(0, cc_bonds_find(&r, 1)->addr_type); /* the BLE meter is still BLE */
+    /* the ANT+ meter replaces the BLE meter of the same kind: one per kind, never both */
+    TEST_ASSERT_EQUAL_INT(0, cc_bonds_put(&r, &ant_pm));
+    TEST_ASSERT_EQUAL_UINT8(2, r.count);
+    TEST_ASSERT_EQUAL_UINT8(CC_BOND_ADDR_ANT, cc_bonds_find(&r, 1)->addr_type);
+    TEST_ASSERT_EQUAL_INT(0, cc_bonds_put(&r, &ble)); /* and back */
+    TEST_ASSERT_EQUAL_UINT8(2, r.count);
+    TEST_ASSERT_EQUAL_UINT8(0, cc_bonds_find(&r, 1)->addr_type);
+    /* an unsaved/forgotten ANT+ bond is removed like any other */
+    TEST_ASSERT_EQUAL_INT(1, cc_bonds_remove(&r, 2));
+    TEST_ASSERT_NULL(cc_bonds_find(&r, 2));
+}
+
 static void test_bonds(void)
 {
     cc_bonds_t b, r;
@@ -452,5 +486,6 @@ int main(void)
     RUN_TEST(test_corrupt_both_keeps_files);
     RUN_TEST(test_power_cut_every_byte);
     RUN_TEST(test_bonds);
+    RUN_TEST(test_ant_bonds_use_the_existing_format);
     return UNITY_END();
 }

@@ -1374,3 +1374,21 @@ simulator plays it on start.
 - `make fw-build`: `app.bin` is 1,434,848 bytes (17 %), with no warnings.
 
 **Not verified:** the frame rate on the unit, and how the skip feels on real buttons.
+
+## ANT+ heart rate and power sensors · 7 December 2026
+
+Daniel approved ANT+ (Q61), behind an "ANT+ sensors" setting that defaults to Off. With it Off the firmware
+sends nothing new to the nRF (a 24 h host test checks this).
+- Setting in a second rider-profile tail (23 bytes, own CRC); old files load with ANT off.
+- Frame builders and parsers pinned whole (open, close, scan, scan stop; status, scan result, data).
+- Page decoders for HR (type 120) and power (type 11, pages 0x10 and 0x12).
+- A pure-logic manager (`fw/main/ant_mgr.c`) with thin glue; follows the NRF-PROTOCOL.md pitfalls.
+- Pairing from Add sensor, bonds with `addr_type` 0xA7 in the existing bond file.
+- Simulator rows, Q61, NRF-PROTOCOL.md and IDEAS.md I14 updated, `hal_nrf.h` comment extended.
+
+**Verified here:** `make test`, UI lint 0 problems, `make fw-build` (`app.bin` 1,445,792 bytes) and
+`make fw-check` (59 sources) with no warnings.
+
+**Not verified:** every ANT+ frame and page on the unit. Page 0x12 is from public spec knowledge. Closing
+channels before a scan is a cautious reading. The glue and UI have no host test beyond lint. The checks are
+listed in Q61.
