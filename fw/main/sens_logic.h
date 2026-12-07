@@ -22,12 +22,64 @@ typedef struct {
     uint16_t uuids[8];           /* every 16-bit service UUID listed (0x1816 CSC included), for the log */
     int n_uuids;
     int has_mfr;                 /* manufacturer data (0xFF) present; the raw hex dump carries it */
+    uint8_t std_power;           /* lists Cycling Power 0x1818 itself (standard profile) */
+    uint8_t xds;                 /* lists 0x1828 and looks like an XDS meter (see fw_adv_parse); sets the power kind bit */
 } fw_adv_t;
 
 /* Parses one advertising or scan-response payload (Core spec Vol 3 Part C 11): 16-bit service UUID
  * lists (0x02, 0x03), 16-bit service data (0x16) and the local name (0x08 shortened, 0x09 complete;
  * complete wins). Returns 0, or -1 if a field runs past the end (what came before it is kept). */
 int fw_adv_parse(const uint8_t *d, size_t len, fw_adv_t *out);
+
+/* ------------------------------------------------------------------ XDS AD350 (non-standard power meter) */
+/* Which GATT profile a power meter uses. A meter with Cycling Power 0x1818 always uses the standard
+ * path, whatever else it lists. The XDS profile needs service 0x1828 and its start characteristic 0x2A55. */
+typedef enum { FW_PWR_NONE = 0, FW_PWR_STANDARD = 1, FW_PWR_XDS = 2 } fw_pwr_profile_t;
+
+/* From an advertisement or the merged scan entry flags: a hint only, discovery decides at connect time. */
+fw_pwr_profile_t fw_pwr_profile_hint(uint8_t std_power, uint8_t xds);
+/* From discovery: which services were found, and whether 0x1828 has 0x2A55. */
+fw_pwr_profile_t fw_pwr_profile(int has_1818, int has_1828, int has_2a55);
+
+/* The start write to 0x2A55 answers ATT application error 0x81 although the meter starts streaming
+ * about 100 ms later. Returns 1 for a write status that is not a failure: 0, 0x81, or NimBLE's
+ * encoding of an ATT error (0x100 | 0x81). Anything else returns 0: log it, but still wait for data. */
+int fw_xds_write_ok(int status);
+#define FW_XDS_START_CMD_LEN 4
+extern const uint8_t FW_XDS_START_CMD[FW_XDS_START_CMD_LEN]; /* 02 16 AA 10 */
+
+/* Start sequence timing, run from the core task's tick (never blocks): after the CCCD write is
+ * acknowledged wait XDS_DELAY_MS, then write the start command; if no measurement arrives within
+ * XDS_DATA_MS write it once more; after a second silence give up (the caller drops the link and the
+ * reconnect backoff takes over). */
+#define FW_XDS_DELAY_MS 800u
+#define FW_XDS_DATA_MS 3000u
+typedef enum { FW_XDS_IDLE, FW_XDS_DELAY, FW_XDS_WAIT_DATA, FW_XDS_STREAMING, FW_XDS_FAILED } fw_xds_state_t;
+typedef enum { FW_XDS_ACT_NONE, FW_XDS_ACT_WRITE, FW_XDS_ACT_RETRY, FW_XDS_ACT_GIVE_UP } fw_xds_act_t;
+typedef struct {
+    fw_xds_state_t state;
+    uint32_t due_ms;
+    int writes;
+} fw_xds_start_t;
+void fw_xds_start_begin(fw_xds_start_t *s, uint32_t now_ms);   /* CCCD write acknowledged */
+fw_xds_act_t fw_xds_start_tick(fw_xds_start_t *s, uint32_t now_ms);
+void fw_xds_start_data(fw_xds_start_t *s);                      /* a valid measurement arrived */
+void fw_xds_start_reset(fw_xds_start_t *s);                     /* link gone */
+
+/* The XDS meter reports cadence in rpm; the core only takes crank revolutions and event times from a
+ * power meter (cc_on_power_sample). This turns rpm into a synthetic crank counter: whole revolutions
+ * accumulate at the reported rate, the event time is when the last one completed at that rate, so
+ * the core's own cadence arithmetic returns the reported rpm (to rounding). No new revolution means
+ * the same counter and time, as with a real meter, so the core reads 0 rpm after 3 s without one. State
+ * persists across reconnects (the core keeps its last crank sample). */
+typedef struct {
+    int init;
+    uint16_t revs, time;      /* the synthetic crank counter and event time, 1/1024 s */
+    uint32_t last_event_ms;   /* when the event time was last set */
+    uint32_t last_ms;
+    uint32_t rem;             /* rpm * ms carried, below 60000 (one revolution) */
+} fw_xds_crank_t;
+void fw_xds_crank_feed(fw_xds_crank_t *c, uint32_t now_ms, int rpm, uint16_t *revs, uint16_t *time);
 
 /* ------------------------------------------------------------------ the scan list */
 #define FW_SCAN_MAX 12
@@ -40,6 +92,7 @@ typedef struct {
     int8_t rssi;
     char name[FW_NAME_MAX + 1];  /* empty if none heard yet */
     uint32_t first_ms, seen_ms;
+    uint8_t std_power, xds;      /* merged from fw_adv_t over every report */
     uint8_t told;                /* bit 0: logged as a sensor; bit 1: logged with its name */
 } fw_scan_ent_t;
 

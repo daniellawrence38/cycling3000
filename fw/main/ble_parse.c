@@ -44,3 +44,23 @@ int fw_parse_cp_feature(const uint8_t *b, size_t len, uint32_t *features)
     *features = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     return 0;
 }
+
+int fw_parse_xds_measurement(const uint8_t *b, size_t len, fw_xds_meas_t *out)
+{
+    if (len < FW_XDS_LEN)
+        return -1;
+    out->total_w = (uint16_t)(b[0] | (b[1] << 8));
+    out->left = (int16_t)(uint16_t)(b[2] | (b[3] << 8));
+    out->right = (int16_t)(uint16_t)(b[4] | (b[5] << 8));
+    out->cadence_rpm = (int16_t)(uint16_t)(b[6] | (b[7] << 8));
+    out->crank_angle = (uint16_t)(b[8] | (b[9] << 8));
+    out->status = b[10];
+    out->watts = out->rpm = 0;
+    if (out->total_w > FW_XDS_MAX_W || out->cadence_rpm < 0 || out->cadence_rpm > FW_XDS_MAX_RPM)
+        return -2;
+    if (out->status == 0) {
+        out->watts = out->total_w;
+        out->rpm = out->cadence_rpm;
+    }
+    return 0;
+}
