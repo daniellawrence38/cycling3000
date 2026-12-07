@@ -832,7 +832,7 @@ Question: These are built and switched on, but are unverified on our unit (`docs
 Default used: 1, 2, 3 and 5 on in the normal build; 4 off.
 Answer:
 
-### Q60 · a power-on intro animation (Daniel's request) · open
+### Q60 · a power-on intro animation (Daniel's request) · answered 7 December 2026
 Question: Daniel asked on 7 December 2026 for an animation at switch-on, "like the James Bond opening, but bike themed". Copying the film's gun-barrel sequence is not ours to do, so this is an original sequence in the same spirit. It runs about 3.9 s (`ui/src/ui_intro.c`):
 1. A spoked wheel rolls in along a road line.
 2. It grows into a chainring that frames the screen like an aperture.
@@ -853,7 +853,7 @@ Default used: as above. Needs Daniel:
 - whether 3.9 s is too long;
 - whether he wants an Off setting;
 - how smooth it is on the unit. Each frame redraws the whole screen, so the unit may drop frames. The timing holds either way, because each frame is drawn from the elapsed time.
-Answer:
+Answer: Daniel, 7 December 2026: "Looks good to me." Kept as built: 3.9 s, no Off setting. Still to see on the unit: smoothness.
 
 ## Document errors
 
