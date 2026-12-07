@@ -1,4 +1,5 @@
 /* test_nmea.c: host unit tests for the GNSS NMEA 0183 parser (fw/main/nmea.c). */
+#include <stdio.h>
 #include <string.h>
 
 #include "../../fw/main/nmea.c"
@@ -135,6 +136,158 @@ static void test_byte_stream_with_noise_and_pair_lines(void)
     TEST_ASSERT_EQUAL_INT32(1158420000, fix.lon_e7);
 }
 
+/* Builds "$<body>*XX" with a correct checksum into out (NUL-terminated, no CR/LF). */
+static size_t make_sentence(char *out, size_t cap, const char *body)
+{
+    uint8_t x = 0;
+    for (const char *p = body; *p; p++)
+        x ^= (uint8_t)*p;
+    int n = snprintf(out, cap, "$%s*%02X", body, x);
+    return (size_t)n;
+}
+
+/* A $PAIRSAT-like line of about 600 bytes with a VALID checksum: still too long, so it is dropped. */
+static size_t make_long_pairsat(char *out, size_t cap)
+{
+    char body[700];
+    size_t n = (size_t)snprintf(body, sizeof body, "PAIRSAT,1,2");
+    while (n < 580) {
+        n += (size_t)snprintf(body + n, sizeof body - n, ",%02d,%03d,%02d", (int)(n % 90), (int)(n % 360), 30);
+    }
+    return make_sentence(out, cap, body);
+}
+
+static int feed_str(fw_nmea_t *st, const char *s, hal_gnss_fix_t *fix, int *fixes)
+{
+    int last = 0;
+    for (; *s; s++) {
+        if (fw_nmea_feed_byte(st, *s, fix)) {
+            (*fixes)++;
+            last = 1;
+        }
+    }
+    return last;
+}
+
+static void test_overlong_line_then_valid_sentences(void)
+{
+    fw_nmea_t st;
+    hal_gnss_fix_t fix;
+    char longl[800];
+    size_t ll = make_long_pairsat(longl, sizeof longl);
+    TEST_ASSERT_TRUE(ll > 512);
+    fw_nmea_init(&st);
+    int fixes = 0;
+    /* normal terminator */
+    feed_str(&st, longl, &fix, &fixes);
+    feed_str(&st, "\r\n", &fix, &fixes);
+    feed_str(&st, GGA_PERTH, &fix, &fixes);
+    feed_str(&st, RMC_PERTH, &fix, &fixes);
+    TEST_ASSERT_EQUAL(1, fixes);
+    TEST_ASSERT_EQUAL(1, fix.valid);
+    TEST_ASSERT_EQUAL_INT32(-319605000, fix.lat_e7);
+    TEST_ASSERT_EQUAL_UINT8(12, fix.sats); /* the GGA after the long line still counted */
+    TEST_ASSERT_EQUAL_UINT32(1794879000u, fix.utc_seconds);
+
+    /* no terminator at all: the next '$' alone must resynchronise */
+    fw_nmea_init(&st);
+    fixes = 0;
+    feed_str(&st, longl, &fix, &fixes);
+    feed_str(&st, RMC_PERTH, &fix, &fixes);
+    TEST_ASSERT_EQUAL(1, fixes);
+    TEST_ASSERT_EQUAL_INT32(-319605000, fix.lat_e7);
+
+    /* only a bare LF between them */
+    fw_nmea_init(&st);
+    fixes = 0;
+    feed_str(&st, longl, &fix, &fixes);
+    feed_str(&st, "\n", &fix, &fixes);
+    feed_str(&st, RMC_PERTH, &fix, &fixes);
+    TEST_ASSERT_EQUAL(1, fixes);
+}
+
+static void test_overlong_line_never_yields_a_fix_and_buffer_is_safe(void)
+{
+    fw_nmea_t st;
+    hal_gnss_fix_t fix;
+    char longl[800];
+    make_long_pairsat(longl, sizeof longl);
+    /* An over-long RMC with a valid checksum must not be parsed from its truncated head. */
+    char body[400];
+    size_t n = (size_t)snprintf(body, sizeof body, "GNRMC,013000.00,A,3157.6300,S,11550.5200,E,10.00,182.5,171126,");
+    while (n < 300)
+        n += (size_t)snprintf(body + n, sizeof body - n, ",");
+    char rmc_long[450];
+    make_sentence(rmc_long, sizeof rmc_long, body);
+    fw_nmea_init(&st);
+    int fixes = 0;
+    feed_str(&st, rmc_long, &fix, &fixes);
+    feed_str(&st, "\r\n", &fix, &fixes);
+    TEST_ASSERT_EQUAL(0, fixes);
+    for (int i = 0; i < 20; i++) { /* many long lines back to back, then a good one */
+        feed_str(&st, longl, &fix, &fixes);
+        feed_str(&st, "\r\n", &fix, &fixes);
+    }
+    TEST_ASSERT_EQUAL(0, fixes);
+    TEST_ASSERT_TRUE(st.len < FW_NMEA_MAX_LINE);
+    feed_str(&st, RMC_PERTH, &fix, &fixes);
+    TEST_ASSERT_EQUAL(1, fixes);
+}
+
+static void test_max_length_line_boundary(void)
+{
+    /* A sentence of exactly FW_NMEA_MAX_LINE - 1 bytes before the terminator still fits. */
+    fw_nmea_t st;
+    hal_gnss_fix_t fix;
+    char body[200], s[220];
+    size_t n = (size_t)snprintf(body, sizeof body, "GNRMC,013005.00,V,,,,,,,171126,,,N");
+    /* pad with a trailing mode field so that total = '$' + body + "*XX" = 127 */
+    while (1 + n + 3 < FW_NMEA_MAX_LINE - 1)
+        body[n++] = ',';
+    body[n] = '\0';
+    size_t tot = make_sentence(s, sizeof s, body);
+    TEST_ASSERT_EQUAL(FW_NMEA_MAX_LINE - 1, (int)tot);
+    fw_nmea_init(&st);
+    int fixes = 0;
+    feed_str(&st, s, &fix, &fixes);
+    feed_str(&st, "\r\n", &fix, &fixes);
+    TEST_ASSERT_EQUAL(1, fixes); /* void RMC still completes an epoch */
+    /* one byte longer is dropped whole */
+    body[n++] = ',';
+    body[n] = '\0';
+    make_sentence(s, sizeof s, body);
+    fixes = 0;
+    feed_str(&st, s, &fix, &fixes);
+    feed_str(&st, "\r\n", &fix, &fixes);
+    TEST_ASSERT_EQUAL(0, fixes);
+}
+
+static void test_line_split_across_reads(void)
+{
+    /* UART reads arrive in arbitrary chunks; the parser is fed byte by byte from each, so any split
+       must give the same result. Try every split point of GGA+RMC, and an over-long line in between. */
+    char longl[800];
+    make_long_pairsat(longl, sizeof longl);
+    char all[1600];
+    snprintf(all, sizeof all, "%s%s\r\n%s%s", GGA_PERTH, longl, RMC_PERTH, RMC_PERTH);
+    size_t total = strlen(all);
+    for (size_t cut = 1; cut < total; cut += 7) {
+        fw_nmea_t st;
+        hal_gnss_fix_t fix;
+        fw_nmea_init(&st);
+        int fixes = 0;
+        char first[1600];
+        memcpy(first, all, cut);
+        first[cut] = '\0';
+        feed_str(&st, first, &fix, &fixes);
+        feed_str(&st, all + cut, &fix, &fixes);
+        TEST_ASSERT_EQUAL(2, fixes);
+        TEST_ASSERT_EQUAL(1, fix.valid);
+        TEST_ASSERT_EQUAL_UINT8(12, fix.sats);
+        TEST_ASSERT_EQUAL_INT32(1158420000, fix.lon_e7);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -144,5 +297,9 @@ int main(void)
     RUN_TEST(test_utc_accepted_with_fix_and_year_bounds);
     RUN_TEST(test_checksum_and_malformed_rejected);
     RUN_TEST(test_byte_stream_with_noise_and_pair_lines);
+    RUN_TEST(test_overlong_line_then_valid_sentences);
+    RUN_TEST(test_overlong_line_never_yields_a_fix_and_buffer_is_safe);
+    RUN_TEST(test_max_length_line_boundary);
+    RUN_TEST(test_line_split_across_reads);
     return UNITY_END();
 }

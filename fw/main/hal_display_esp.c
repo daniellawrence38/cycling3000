@@ -80,6 +80,56 @@ void hal_display_backlight(int pct)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+#if LCD_VENDOR_INIT
+/* The vendor's ST7789 register sequence (mg_panel_st7789_init in the stock firmware V1.712), sent after
+ * esp_lcd's own init. PROVENANCE: the byte values come from the c606-oss project's hardware notes
+ * (HighwayStar/c606-oss, GPL-3.0+), which read them out of vendor V1.712. Only the facts (register
+ * numbers and values) were taken; no code. They are UNVERIFIED on our V1.710 unit: compare against our
+ * own firmware backup before trusting them. This table is sent only in the `make fw-lcdvendor` build.
+ *
+ * Two notes on the vendor's first two entries:
+ *   - 36 00 (MADCTL): esp_lcd_panel_init has just sent MADCTL itself, from its own cached value (0x00 for
+ *     RGB order, no mirror, no swap), which equals the vendor's. The driver owns that register, and its
+ *     later mirror/swap calls rewrite it from the cache, so a second write here could only desynchronise
+ *     the two. If the orientation ever changes, change it through esp_lcd, not here.
+ *     So 36 00 is NOT in the table below.
+ *   - 3A 55 (COLMOD, 16 bit/pixel) IS in the table: esp_lcd sends the same 0x55 for a 16 bit panel, so it
+ *     is a harmless repeat that keeps the table whole.
+ * After the table come our existing invert and display-on, unchanged. */
+typedef struct {
+    uint8_t cmd;
+    uint8_t n;
+    uint8_t data[14];
+} lcd_reg_t;
+
+static const lcd_reg_t LCD_VENDOR_REGS[] = {
+    {0x3A, 1, {0x55}},                                                  /* COLMOD: RGB565 */
+    {0xB2, 5, {0x0C, 0x0C, 0x00, 0x33, 0x33}},                          /* porch */
+    {0xB7, 1, {0x74}},                                                  /* gate control */
+    {0xBB, 1, {0x1E}},                                                  /* VCOM */
+    {0xC0, 1, {0x2C}},                                                  /* LCM control */
+    {0xC2, 1, {0x01}},                                                  /* VDV and VRH from command */
+    {0xC3, 1, {0x10}},                                                  /* VRH */
+    {0xC4, 1, {0x20}},                                                  /* VDV */
+    {0xC6, 1, {0x0F}},                                                  /* frame rate */
+    {0xD0, 2, {0xA4, 0xA1}},                                            /* power control 1 */
+    {0xE0, 14, {0xF0, 0x06, 0x0B, 0x06, 0x07, 0x25, 0x34, 0x44, 0x4A, 0x38, 0x14, 0x13, 0x2E, 0x34}}, /* gamma + */
+    {0xE1, 14, {0xF0, 0x0C, 0x10, 0x0A, 0x09, 0x06, 0x33, 0x43, 0x49, 0x36, 0x12, 0x14, 0x2A, 0x32}}, /* gamma - */
+    {0xE9, 3, {0x11, 0x11, 0x03}},                                      /* equalize */
+};
+
+static void lcd_vendor_init(void)
+{
+    for (size_t i = 0; i < sizeof LCD_VENDOR_REGS / sizeof LCD_VENDOR_REGS[0]; i++) {
+        const lcd_reg_t *r = &LCD_VENDOR_REGS[i];
+        esp_err_t e = esp_lcd_panel_io_tx_param(io_handle, r->cmd, r->data, r->n);
+        if (e != ESP_OK)
+            ESP_LOGW(TAG, "vendor init: register 0x%02X failed (%s); carrying on", r->cmd, esp_err_to_name(e));
+    }
+    ESP_LOGW(TAG, "ST7789 vendor register init sent (LCD_VENDOR_INIT build, unverified bytes)");
+}
+#endif
+
 #if LCD_TEST_PATTERN
 /* Eight known colours, top to bottom, held briefly before the UI starts. If they come out in this
  * order the pixel format is right; if red and blue are swapped the element order needs BGR; if light
@@ -197,6 +247,9 @@ int hal_display_init(void)
 
     esp_lcd_panel_reset(panel);
     esp_lcd_panel_init(panel);
+#if LCD_VENDOR_INIT
+    lcd_vendor_init();
+#endif
     /* This panel needs inversion on. ESP-IDF's stock ST7789 driver leaves it off; the stock firmware
        uses its own fork (mg_esp_lcd_panel_st7789.c), which evidently turns it on. Measured on the
        unit on 4 November 2026: with inversion off the dark UI came up pale and barely readable, with

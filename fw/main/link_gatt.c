@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "boot_guard.h"
 #include "cc700/core.h"
 #include "cc700/version.h"
 #include "esp_err.h"
@@ -480,6 +481,8 @@ int hal_ble_bonded(void) { return phone_bonds > 0; }
 
 void hal_ble_erase_bond(void)
 {
+    if (fw_boot_skip(BG_STAGE_BLE))
+        return; /* safe boot: NimBLE was never started (boot_guard.h) */
     ble_addr_t a[FW_BOND_MAX_SEC];
     int n = phone_addrs(a, FW_BOND_MAX_SEC);
     window_until_ms = 0;
@@ -495,6 +498,8 @@ int fw_link_connected(void) { return phone_conn != BLE_HS_CONN_HANDLE_NONE && ph
 
 int fw_link_take(fw_pkt_t *p)
 {
+    if (!rxq)
+        return 0; /* fw_link_start has not run, or a safe boot skipped it */
     if (xQueueReceive(rxq, p, 0) != pdTRUE)
         return 0;
     last_rx_ms = hal_clock_monotonic_ms();
@@ -562,6 +567,8 @@ static void advertise(void)
 void hal_ble_advertise(int on)
 {
     adv_wanted = on;
+    if (fw_boot_skip(BG_STAGE_BLE))
+        return; /* safe boot: NimBLE was never started (boot_guard.h) */
     if (on) {
         advertise();
     } else if (ble_gap_adv_active()) {
@@ -750,6 +757,8 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
 /* ------------------------------------------------------------------ core task tick */
 void fw_link_tick(uint32_t now_ms)
 {
+    if (fw_boot_skip(BG_STAGE_BLE))
+        return; /* safe boot: no link, no bond file, nothing to expire */
     bond_flush();
     uint32_t until = window_until_ms;
     if (until && (int32_t)(now_ms - until) >= 0) {

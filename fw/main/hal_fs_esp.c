@@ -1,7 +1,7 @@
 /* hal_fs_esp.c: the 4 GB eMMC on SDMMC slot 1, mounted at /sdcard and rooted at /sdcard/CC700.
  *
  * PROVENANCE. Read out of MidVFSMount at 0x4200b9b0 in ota_0 (docs/STOCK-FIRMWARE-FINDINGS.md):
- *   - SDMMC host slot 1 (SDMMC_HOST_SLOT_1), 4-bit bus, max_freq_khz = 20000 (0x4e20), internal pull-ups
+ *   - SDMMC host slot 1 (SDMMC_HOST_SLOT_1), 4-bit bus, max_freq_khz = 20000 (0x4e20; this build tries 40000 first, see fw_fs_sdmmc), internal pull-ups
  *     enabled (SDMMC_SLOT_FLAG_INTERNAL_PULLUP).
  *   - Pins: CLK = GPIO 13, CMD = GPIO 14, D0 = GPIO 16, D1 = GPIO 17, D2 = GPIO 18, D3 = GPIO 15,
  *     CD = -1, WP = -1 (matching the six remaining high-idling pins seen in the RAM probe).
@@ -20,9 +20,12 @@
 #include <unistd.h>
 
 #include "board_pins.h"
+#include "boot_guard.h"
 #include "driver/sdmmc_host.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "fs_null.h"
 #include "fw.h"
 #include "hal_clock.h"
@@ -207,14 +210,17 @@ static hal_fs_t SD_FS = {
     sd_rename, sd_remove, sd_mkdir, sd_list, sd_free, NULL,
 };
 
-hal_fs_t *fw_fs_sdmmc(void)
+/* One complete attempt: host, slot, card, FatFs mount, and the CC700 root folder, at max_khz. Returns 0 with
+ * the volume mounted and `card` set. On ANY failure it returns -1 having undone everything it did: IDF's
+ * esp_vfs_fat_sdmmc_mount releases the host and the VFS registration itself when it fails, and a failure
+ * after the mount (the root folder) unmounts and deinitialises here, so a retry starts from a clean
+ * host and slot. format_if_mount_failed is false and stays false: nothing here can partition or format
+ * the card, and the only write is the creation of the CC700 folder once the volume has mounted. */
+static int mount_at(uint32_t max_khz)
 {
-    if (mounted)
-        return &SD_FS;
-
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = SDMMC_HOST_SLOT_1;
-    host.max_freq_khz = SDMMC_MAX_FREQ_KHZ;
+    host.max_freq_khz = (int)max_khz;
 
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.clk = PIN_SDMMC_CLK;
@@ -227,15 +233,19 @@ hal_fs_t *fw_fs_sdmmc(void)
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
     esp_vfs_fat_sdmmc_mount_config_t mcfg = {
-        .format_if_mount_failed = false,
+        .format_if_mount_failed = false, /* NEVER true: the card is not backed up (EXTERNAL-REVIEW item 14) */
         .max_files = 16,
         .allocation_unit_size = 16 * 1024,
     };
 
+    fw_boot_feed(); /* a failed attempt can take seconds; each attempt gets the whole watchdog period */
+    card = NULL;
     esp_err_t e = esp_vfs_fat_sdmmc_mount(SD_MOUNT, &host, &slot, &mcfg, &card);
     if (e != ESP_OK) {
-        ESP_LOGE(TAG, "eMMC mount at %s failed (%s); falling back to null storage", SD_MOUNT, esp_err_to_name(e));
-        return fw_fs_null();
+        ESP_LOGE(TAG, "eMMC mount at %s with a %u kHz limit failed (%s)", SD_MOUNT, (unsigned)max_khz,
+                 esp_err_to_name(e));
+        card = NULL;
+        return -1;
     }
     struct stat rst;
     int root_ok = mkdir(CC700_ROOT, 0755) == 0;
@@ -243,16 +253,45 @@ hal_fs_t *fw_fs_sdmmc(void)
     if (!root_ok && err == EEXIST)
         root_ok = stat(CC700_ROOT, &rst) == 0 && S_ISDIR(rst.st_mode); /* not a FILE named CC700 */
     if (!root_ok) {
-        ESP_LOGE(TAG, "%s could not be created or is not a directory (errno %d); unmounting and falling "
-                      "back to null storage", CC700_ROOT, err);
+        ESP_LOGE(TAG, "%s could not be created or is not a directory (errno %d) at a %u kHz limit; unmounting",
+                 CC700_ROOT, err, (unsigned)max_khz);
         /* Unmount, so a volume this code will not use is not left mounted with FatFs's buffers held
            and the card initialised, and so nothing (a later call here included) writes to it. */
         esp_err_t ue = esp_vfs_fat_sdcard_unmount(SD_MOUNT, card);
         if (ue != ESP_OK)
             ESP_LOGE(TAG, "unmount of %s failed (%s)", SD_MOUNT, esp_err_to_name(ue));
         card = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+hal_fs_t *fw_fs_sdmmc(void)
+{
+    if (mounted)
+        return &SD_FS;
+
+    /* 40 MHz high speed first (SDMMC_FAST_FREQ_KHZ), then the stock firmware's 20 MHz. The faster clock
+       is not verified on this unit (EXTERNAL-REVIEW item 18): any failure at 40 falls back to 20, which is
+       what the stock firmware is known to use. The card may still choose a lower real clock than the
+       limit (the log says what it did). A card that mounts at 40 MHz and misbehaves later is not
+       detected here: that is for the bring-up test of this build. */
+    static const uint32_t TRY_KHZ[] = {SDMMC_FAST_FREQ_KHZ, SDMMC_MAX_FREQ_KHZ};
+    int won = -1;
+    for (unsigned i = 0; i < sizeof TRY_KHZ / sizeof TRY_KHZ[0] && won < 0; i++) {
+        if (i > 0) {
+            ESP_LOGW(TAG, "retrying the eMMC with a %u kHz limit", (unsigned)TRY_KHZ[i]);
+            vTaskDelay(pdMS_TO_TICKS(50)); /* let the host and the card settle after the failed attempt */
+        }
+        if (mount_at(TRY_KHZ[i]) == 0)
+            won = (int)i;
+    }
+    if (won < 0) {
+        ESP_LOGE(TAG, "eMMC could not be mounted at any speed; falling back to null storage");
         return fw_fs_null();
     }
+    ESP_LOGW(TAG, "eMMC mounted with a %u kHz limit%s; the card runs at %d kHz", (unsigned)TRY_KHZ[won],
+             won > 0 ? " (the faster setting failed)" : "", card ? (int)card->real_freq_khz : -1);
     mounted = 1;
     uint64_t total = 0, free_b = 0;
     if (esp_vfs_fat_info(SD_MOUNT, &total, &free_b) == ESP_OK) {
