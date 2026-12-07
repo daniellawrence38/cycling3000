@@ -93,7 +93,13 @@
  *   ANT scan (kind 2, id 16, e1 02 00 <T> 00 ff 00 00, T = 30 s) and scan stop (T = 0): only while
  *     Add sensor is open, and the stop when it closes (or the setting goes Off).
  * Not sent, though nrf_proto.c can build it: GNSS power-off (the vendor sends none on the power-off
- * path, and Q38 does not approve it). Never sent: SendCheckPowerOnReasonCmd, any ANT+ frame while the
+ * path, and Q38 does not approve it).
+ *   ANT calibration request (kind 2, id 11, 01 AA FF FF FF FF FF FF; Q62, approved 7 December 2026): ANT+
+ *     Bicycle Power page 0x01, calibration ID 0xAA, manual zero. Only while the setting is On, the power
+ *     channel is receiving, no scan is running, and the rider pressed CALIBRATE ZERO on the Power meter
+ *     screen: one frame per press. Its acknowledgement is ignored; only an 0xAC page from the meter in
+ *     10 s is success.
+ * Never sent: SendCheckPowerOnReasonCmd, any ANT+ frame while the
  * setting is Off, anything on UART0 to the GNSS receiver ($PAIR is not approved).
  *
  * This runs in its own low-priority task on core 0. The core task owns the core, the link and LVGL
@@ -319,15 +325,14 @@ static int nrf_tx(int what, uint8_t arg)
 /* Sends one ANT+ frame the manager (ant_mgr.c, only ever while the ANT+ sensors setting is On, Q61) has
  * built: the same lock, the same 115200-only rule and the same power-off rule as nrf_tx(), plus two
  * checks of its own: the handshake must be RUNNING, and the frame must be one of the ANT frames
- * (kind 2: id 1 with payload 0x17, or id 16 with payload 0xE1), so this path cannot be used to send
+ * (fw_nrf_is_ant_tx_frame: kind 2, id 1 with payload 0x17, id 16 with payload 0xE1, or exactly the
+ * calibration request, id 11 with payload 01 AA FF FF FF FF FF FF), so this path cannot be used to send
  * anything else. Returns 0 if the whole frame was queued, -1 if not. */
 int hal_nrf_ant_send(const uint8_t frame[FW_NRF_CMD_FRAME_LEN])
 {
     if (!nrf_uart_up || !tx_lock || hs.state != FW_NRF_HS_RUNNING)
         return -1;
-    int is_ant = frame[0] == FW_NRF_SYNC && frame[2] == FW_NRF_SYNC2 && frame[4] == FW_NRF_KIND_CMD &&
-                 ((frame[5] == FW_ANT_ID_CHANNEL && frame[6] == 0x17) || (frame[5] == FW_ANT_ID_SCAN && frame[6] == 0xE1));
-    if (!is_ant)
+    if (!fw_nrf_is_ant_tx_frame(frame))
         return -1;
     int rc = -1;
     xSemaphoreTake(tx_lock, portMAX_DELAY);

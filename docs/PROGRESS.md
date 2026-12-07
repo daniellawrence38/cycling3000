@@ -1392,3 +1392,14 @@ sends nothing new to the nRF (a 24 h host test checks this).
 **Not verified:** every ANT+ frame and page on the unit. Page 0x12 is from public spec knowledge. Closing
 channels before a scan is a cautious reading. The glue and UI have no host test beyond lint. The checks are
 listed in Q61.
+
+## ANT+ power meter zero offset · 7 December 2026
+
+Daniel asked for a calibration reset for the power meter (Q62). The Power meter screen now zeroes an ANT+ meter as well as a Bluetooth one.
+- One new transmit frame, the ANT+ manual zero request (kind 2, id 11, `01 AA FF FF FF FF FF FF`), pinned whole and added to the `hal_nrf_ant_send` allowlist (nothing else new). Sent only on CALIBRATE ZERO, with ANT+ On, the power channel receiving and no scan open.
+- The meter's page 0x01 answer: 0xAC is success (offset logged), 0xAF is failure, silence is failure at 10 s. The nRF's acknowledgement is never read.
+- `calib.c` takes either transport; the Bluetooth path and its tests are unchanged. UNSUPPORTED now reads "This meter cannot be zeroed from the unit." Simulator: `PowerMeter ant_done`, `ant_unsupported`.
+
+**Verified here:** host tests (calibration over ANT+, manager, page decoder, frame and allowlist), `make test`, UI lint 0 problems, `make fw-build` (`app.bin` 1,447,376 bytes) and `make fw-check` (59 sources), no warnings.
+
+**Not verified:** the frame and the 0xAC/0xAF answer on the unit, and the sensors.c and ant_esp.c glue (no host test beyond compiling). The bench check is in Q62.

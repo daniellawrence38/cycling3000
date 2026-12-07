@@ -65,4 +65,20 @@ void ant_pwr_reset(ant_pwr_t *s); /* forget the previous pages (a channel reopen
 /* Feeds one power page (device type 11). Returns 1 and fills *out if it carries new data, 0 if it is a
  * repeat of the last event, a page this file does not decode, or invalid. now_ms is the arrival time. */
 int ant_pwr_feed(ant_pwr_t *s, uint32_t now_ms, const uint8_t p[8], ant_pwr_sample_t *out);
+
+/* Calibration (Q62): data page 0x01 of the bicycle power profile. Byte 1 is the calibration ID: 0xAC
+ * calibration response success, 0xAF calibration failed; byte 2 is the auto-zero status, bytes 6 and 7 the
+ * signed calibration data (the offset), little endian. Every other ID (0x12 auto-zero support, 0xBB and
+ * 0xBD custom, 0x10 CTF) is not an answer to the manual zero request. Page 0x01 is never power data. */
+#define ANT_PAGE_CALIBRATION 0x01
+#define ANT_CAL_ID_REQUEST 0xAA /* general calibration request (manual zero): what we send */
+#define ANT_CAL_ID_SUCCESS 0xAC
+#define ANT_CAL_ID_FAILED 0xAF
+typedef struct {
+    int success;        /* 1 for 0xAC, 0 for 0xAF */
+    uint8_t autozero;   /* byte 2 */
+    int16_t offset;     /* bytes 6-7 */
+} ant_cal_t;
+/* Returns 1 and fills *out for a page 0x01 with ID 0xAC or 0xAF, else 0. */
+int ant_cal_decode(const uint8_t p[8], ant_cal_t *out);
 #endif

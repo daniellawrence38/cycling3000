@@ -27,11 +27,23 @@ typedef enum { CC_CAL_IDLE, CC_CAL_RUNNING, CC_CAL_DONE, CC_CAL_FAILED, CC_CAL_U
 /* On power meter connect: the Feature value and whether the Control Point exists. On disconnect pass
  * connected 0. */
 void cc_calibration_meter(int connected, uint32_t features, int has_control_point);
+/* ANT+ power meter (Q62): connected 1 when the bonded ANT+ meter is receiving, 0 when it is lost or gone.
+ * The state machine is the same; the transport is ANT+ until the next cc_calibration_meter call. */
+void cc_calibration_meter_ant(int connected);
+/* 1 if the meter last reported is an ANT+ one (the request goes through cc_calibration_take_request_ant). */
+int cc_calibration_via_ant(void);
 /* The UI's Calibrate. Returns 0 when started (state RUNNING), -1 otherwise (unsupported or running). */
 int cc_calibration_start(uint32_t now_ms);
 /* The sensor manager polls this; it returns 1 once per start, meaning: enable indications on the
  * Control Point and write { 0x0C }. */
 int cc_calibration_take_request(void);
+/* ANT+ twin of take_request: 1 once per start when the meter is ANT+, meaning: transmit the manual zero
+ * request page (page 0x01, calibration ID 0xAA). A transmit acknowledgement proves nothing, so the
+ * firmware only reports what the meter answers. */
+int cc_calibration_take_request_ant(void);
+/* The meter's answer on page 0x01: success 1 for calibration ID 0xAC, 0 for 0xAF; offset is the signed
+ * calibration data. Ignored unless RUNNING over ANT+; silence is the 10 s timeout. */
+void cc_calibration_ant_response(uint32_t now_ms, int success, int16_t offset);
 /* A Control Point indication. */
 void cc_calibration_indication(uint32_t now_ms, const uint8_t *b, size_t len);
 /* The write failed at the GATT level. */

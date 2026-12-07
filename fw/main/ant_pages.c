@@ -90,3 +90,13 @@ int ant_pwr_feed(ant_pwr_t *s, uint32_t now_ms, const uint8_t p[8], ant_pwr_samp
     }
     return 0;
 }
+
+int ant_cal_decode(const uint8_t p[8], ant_cal_t *out)
+{
+    if (p[0] != ANT_PAGE_CALIBRATION || (p[1] != ANT_CAL_ID_SUCCESS && p[1] != ANT_CAL_ID_FAILED))
+        return 0;
+    out->success = p[1] == ANT_CAL_ID_SUCCESS;
+    out->autozero = p[2];
+    out->offset = (int16_t)(uint16_t)(p[6] | (p[7] << 8));
+    return 1;
+}

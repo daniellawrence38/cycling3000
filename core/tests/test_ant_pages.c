@@ -219,6 +219,33 @@ static void test_page_12_yields_to_page_10(void)
     TEST_ASSERT_EQUAL(1, ant_pwr_feed(&s, 6900, p, &o));
 }
 
+static void test_calibration_page_01(void)
+{
+    ant_cal_t c;
+    const uint8_t ok[8] = {0x01, 0xAC, 0x01, 0xFF, 0xFF, 0xFF, 0x85, 0xFF}; /* offset -123 */
+    TEST_ASSERT_EQUAL(1, ant_cal_decode(ok, &c));
+    TEST_ASSERT_EQUAL(1, c.success);
+    TEST_ASSERT_EQUAL_UINT8(1, c.autozero);
+    TEST_ASSERT_EQUAL_INT16(-123, c.offset);
+    const uint8_t bad[8] = {0x01, 0xAF, 0x00, 0xFF, 0xFF, 0xFF, 0x34, 0x12};
+    TEST_ASSERT_EQUAL(1, ant_cal_decode(bad, &c));
+    TEST_ASSERT_EQUAL(0, c.success);
+    TEST_ASSERT_EQUAL_INT16(0x1234, c.offset);
+    /* other calibration IDs and other pages are not an answer */
+    for (int id = 0; id < 256; id++) {
+        uint8_t p[8] = {0x01, (uint8_t)id, 0, 0xFF, 0xFF, 0xFF, 0, 0};
+        TEST_ASSERT_EQUAL(id == 0xAC || id == 0xAF, ant_cal_decode(p, &c));
+    }
+    const uint8_t other[8] = {0x10, 0xAC, 0, 0, 0, 0, 0, 0};
+    TEST_ASSERT_EQUAL(0, ant_cal_decode(other, &c));
+    /* page 0x01 is never power data */
+    ant_pwr_t s;
+    ant_pwr_sample_t o;
+    ant_pwr_reset(&s);
+    TEST_ASSERT_EQUAL(0, ant_pwr_feed(&s, 1000, ok, &o));
+    TEST_ASSERT_EQUAL(0, ant_pwr_feed(&s, 2000, bad, &o));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -229,5 +256,6 @@ int main(void)
     RUN_TEST(test_power_invalid_and_unknown_pages);
     RUN_TEST(test_power_page_12_crank_torque);
     RUN_TEST(test_page_12_yields_to_page_10);
+    RUN_TEST(test_calibration_page_01);
     return UNITY_END();
 }

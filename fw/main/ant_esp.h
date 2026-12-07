@@ -26,6 +26,8 @@ void fw_ant_set_enabled(int on);
 int fw_ant_enabled(void);
 int fw_ant_set_bond(int kind, const ant_id_t *id); /* NULL: none */
 void fw_ant_scan(int want);
+/* The rider's CALIBRATE ZERO on an ANT+ power meter (Q62): 0 if one frame is queued, -1 if refused. */
+int fw_ant_calibrate(void);
 int fw_ant_pop(ant_event_t *e);
 ant_st_t fw_ant_state(int kind, uint32_t now_ms);
 int fw_ant_scan_list(ant_scan_ent_t *out, int max, uint32_t now_ms);

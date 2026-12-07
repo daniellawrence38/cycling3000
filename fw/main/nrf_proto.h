@@ -349,6 +349,15 @@ int fw_nrf_build_ant_close(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t devtype);
 /* seconds 0 stops a scan; otherwise 1..FW_ANT_SCAN_MAX_S. -1 if above that. */
 int fw_nrf_build_ant_scan(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint16_t seconds);
 
+/* Power meter manual zero (Q62): kind 2, id 11 (the device type), 01 AA FF FF FF FF FF FF, ANT+ Bicycle
+ * Power page 0x01 with calibration ID 0xAA, "general calibration request". The one transmit page this
+ * firmware sends. The nRF's acknowledgement of it is always positive (pitfall 7): only a page 0x01 with
+ * ID 0xAC from the meter is success. */
+int fw_nrf_build_ant_calibrate(uint8_t out[FW_NRF_CMD_FRAME_LEN]);
+/* 1 if a 16-byte frame is one of the ANT frames this firmware may send: open, close, scan (kind 2, id 1
+ * with 0x17, or id 16 with 0xE1) or exactly the calibration request. The allowlist of hal_nrf_ant_send. */
+int fw_nrf_is_ant_tx_frame(const uint8_t frame[FW_NRF_CMD_FRAME_LEN]);
+
 typedef struct {
     uint8_t devtype;
     uint16_t num; /* numLo | numHi << 8; numHi is 0 in a channel status */

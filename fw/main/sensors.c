@@ -588,6 +588,7 @@ static fw_xds_crank_t xds_crank;   /* its cadence as a synthetic crank counter *
    ant_mgr.c through the nRF; the BLE half never connects it, and the ANT+ half never sees a BLE bond. */
 static fw_xds_crank_t ant_crank;   /* a power meter's cadence over ANT+, as a synthetic crank counter */
 static int ant_applied;            /* the ANT+ setting as last given to the manager */
+static int cal_ant_up;             /* the ANT+ meter was last reported to calib.c as connected */
 #define ANT_PAIR_TRY_MS 60000u     /* a new ANT+ sensor that sends no data in this time is not saved */
 
 static int is_ant_bond(const cc_bond_t *b) { return b->addr_type == CC_BOND_ADDR_ANT; }
@@ -1076,6 +1077,7 @@ void fw_sensors_forget(int kind)
     if (kind == HAL_SENSOR_POWER) {
         fw_xds_start_reset(&xds_seq);
         cc_calibration_meter(0, 0, 0);
+        cal_ant_up = 0;
     }
     if (kind == HAL_SENSOR_TRAINER)
         cc_on_trainer_lost();
@@ -1153,10 +1155,27 @@ static void ant_tick(uint32_t now)
             if (is_ant_slot(&S[k]))
                 core_state(k); /* off: kept but not used; on: searching until data arrives */
     }
+    /* The ANT+ power meter is the calibration target while it is the bonded meter and receiving. Only
+       transitions are reported: the call restarts the screen's state. A BLE meter's flow is untouched. */
+    {
+        int up = is_ant_slot(&S[1]) && fw_ant_state(1, now) == ANT_ST_OK;
+        if (up != cal_ant_up) {
+            if (up || is_ant_slot(&S[1]))
+                cc_calibration_meter_ant(up); /* lost, or the setting went Off: never a BLE meter's state */
+            cal_ant_up = up;
+            ESP_LOGW(TAG, "power meter (ANT+): zero offset %s", up ? "available" : "not available");
+        }
+    }
     if (!ant_applied)
         return;
     ant_event_t e;
     while (fw_ant_pop(&e)) {
+        if (e.kind == ANT_EV_CAL) {
+            ESP_LOGW(TAG, "power meter (ANT+): calibration %s, offset %d",
+                     e.cal_ok ? "success (0xAC)" : "failed (0xAF)", e.cal_offset);
+            cc_calibration_ant_response(now, e.cal_ok, (int16_t)e.cal_offset);
+            continue;
+        }
         int k = e.kind == ANT_EV_HR ? 2 : 1;
         slot_t *s = &S[k];
         if (!is_ant_slot(s))
@@ -1233,6 +1252,10 @@ void fw_sensors_tick(uint32_t now_ms)
             hal_ble_disconnect(HAL_SENSOR_POWER);
         }
     }
+    /* Calibration over ANT+ (Q62): one manual zero request page; the answer is an 0xAC or 0xAF page
+       (ant_tick). A refusal (meter not receiving, setting Off) is a failure at once. */
+    if (cc_calibration_take_request_ant() && fw_ant_calibrate() != 0)
+        cc_calibration_write_failed();
     /* Calibration (5.11): indications on the Control Point, then opcode 0x0C. */
     if (cc_calibration_take_request()) {
         link_t *p = &L[HAL_SENSOR_POWER];

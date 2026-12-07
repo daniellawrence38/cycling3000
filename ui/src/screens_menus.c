@@ -371,7 +371,7 @@ void scr_power_meter(lv_obj_t *r, const ui_model_t *m)
                                  "Keep the cranks still. This takes a few seconds.",
                                  "Zero offset set. Power should read about 0 W when still.",
                                  "No response. Turn the crank once to wake the meter, then retry.",
-                                 "This meter cannot be zeroed over Bluetooth."};
+                                 "This meter cannot be zeroed from the unit."};
     static const char *btn[] = {"CALIBRATE ZERO", "CALIBRATING\xE2\x80\xA6", "DONE", "RETRY", "CALIBRATE ZERO"};
     static const char *foot[] = {"CALIBRATE", "WAIT", "DONE", "RETRY", ""};
     int c = m->cal;

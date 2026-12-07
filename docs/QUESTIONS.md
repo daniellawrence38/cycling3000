@@ -895,6 +895,27 @@ Default used: Off. Needs Daniel on the unit (nothing here has touched hardware):
 6. If ANT stops working until the three-button reset (pitfall 2 or 3), note exactly what was done before: that is the failure the 8 s rule and the no-close-at-boot rule exist to prevent.
 Answer:
 
+### Q62 · Zero offset (calibration) for ANT+ power meters (Daniel's request) · open
+Question: on 7 December 2026 Daniel asked, "Can you add a calibration reset for the power metre?" (the Power meter screen already zeroed a Bluetooth meter, brief 5.11; an ANT+ meter showed UNSUPPORTED). Approved by that request: **one new transmit frame**, the ANT+ manual zero request, sent only on the rider's CALIBRATE ZERO press. It is the only ANT+ transmit page this firmware sends. NRF-PROTOCOL.md ("The messages") says the vendor firmware sends exactly this page for power-meter calibration; it was never seen on our unit (Unverified).
+
+What was built:
+- **The frame** (`fw_nrf_build_ant_calibrate`, pinned whole in `core/tests/test_nrf_proto.c`): kind 2, id 11 (the device type), payload `01 AA FF FF FF FF FF FF`, which is ANT+ Bicycle Power page 0x01 (calibration), calibration ID 0xAA ("general calibration request", the manual zero). Whole frame: `a5 0c 6f f1 02 0b 01 aa ff ff ff ff ff ff 8c 34`. `hal_nrf_ant_send` now lets through the old ANT frames and exactly this one (`fw_nrf_is_ant_tx_frame`, tested: any other byte, id, kind or page is refused).
+- **When it is sent.** The ANT+ setting is On, the bonded power meter's channel is receiving data, no scan is open or running, and the rider pressed CALIBRATE ZERO. One frame per press (`ant_mgr_calibrate`); a send the glue refuses is retried, and dropped after 8 s. With the setting Off nothing changes: the request is refused and nothing is built.
+- **The answer** is an incoming page 0x01 from device type 11 (`ant_cal_decode`): calibration ID 0xAC is success (bytes 6 and 7 are the signed offset, little endian, logged and never shown; byte 2 is the auto-zero status), 0xAF is "calibration failed". Other IDs (0x12 auto-zero support, 0xBB and 0xBD custom, 0x10 CTF) are ignored. Page 0x01 is never read as power data. The nRF's transmit acknowledgement is always positive (NRF-PROTOCOL.md pitfall 7) and is never read: only an 0xAC page within the 10 s timeout is success; 0xAF is failure; silence is failure (the existing timeout).
+- **State** (`core/src/calib.c`): `cc_calibration_meter_ant(connected)` marks an ANT+ meter supported (the profile requires sensors to accept the request; a meter that cannot answers 0xAF, which shows FAILED), `cc_calibration_take_request_ant()` tells the firmware the pending request is for ANT+, `cc_calibration_ant_response()` takes the answer. The Bluetooth path is unchanged and its tests pass untouched; the two transports do not answer each other. `sensors.c` reports the ANT+ meter to calib on receiving and on loss (or the setting going Off), and the Bluetooth connect event resets it to Bluetooth.
+- **UI.** The Power meter screen works the same for either meter. UNSUPPORTED now reads "This meter cannot be zeroed from the unit." (it also covers the XDS meter, which has no calibration). Simulator: `PowerMeter ant_done` and `ant_unsupported`.
+
+Choice made without him: a connected ANT+ meter is assumed able to zero; there is no ANT+ way to ask first that this firmware uses (the auto-zero-support page 0x12 is ignored). A meter that cannot answers 0xAF or nothing, and the screen shows FAILED.
+
+Default used: as above, ANT+ stays Off by default, so nothing is sent until Daniel turns it On.
+Needs Daniel on the unit (nothing here touched hardware):
+1. ANT+ sensors On, the PM500 paired over ANT+ (Q61), the bike upright with the cranks still and unloaded.
+2. Power meter, CALIBRATE ZERO. Expect IN PROGRESS, then ZERO SET within a few seconds, and in the log `send power meter manual zero request`, then `calibration success (0xAC), offset <n>`. Power should read about 0 W when still.
+3. If it shows FAILED: the log says whether an 0xAF page came (the meter refused) or nothing did (the frame did not reach it, or the meter answers another page). Note any page 0x01 bytes in that case; that is the next thing to capture.
+4. Also try the same over Bluetooth (ANT+ Off or a BLE-bonded meter): the flow is unchanged and should still give ZERO SET.
+5. With the setting Off, confirm nothing is sent (the status log says `0 frame(s) sent`).
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

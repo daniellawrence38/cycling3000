@@ -75,14 +75,18 @@ static int send_cb(void *ctx, const ant_tx_t *tx)
     case ANT_TX_CLOSE: n = fw_nrf_build_ant_close(frame, tx->id.devtype); break;
     case ANT_TX_SCAN: n = fw_nrf_build_ant_scan(frame, tx->seconds); break;
     case ANT_TX_SCAN_STOP: n = fw_nrf_build_ant_scan(frame, 0); break;
+    case ANT_TX_CALIBRATE: n = fw_nrf_build_ant_calibrate(frame); break;
     }
     if (n != FW_NRF_CMD_FRAME_LEN)
         return -1;
     int rc = hal_nrf_ant_send(frame);
-    static const char *const WHAT[] = {"open", "close", "scan start", "scan stop"};
+    static const char *const WHAT[] = {"open", "close", "scan start", "scan stop", "calibration request"};
     if (tx->what == ANT_TX_OPEN)
         ESP_LOGW(TAG, "send %s %s device type %u number %u trans %u: %s", WHAT[tx->what], tx->id.devtype == 11 ? "power" : "HR",
                  tx->id.devtype, tx->id.num, tx->id.trans, rc == 0 ? "sent" : "NOT sent (will retry)");
+    else if (tx->what == ANT_TX_CALIBRATE)
+        ESP_LOGW(TAG, "send power meter manual zero request (page 0x01, ID 0xAA): %s; the nRF's ack proves nothing, only an 0xAC page does",
+                 rc == 0 ? "sent" : "NOT sent (will retry)");
     else if (tx->what == ANT_TX_CLOSE)
         ESP_LOGW(TAG, "send %s device type %u: %s", WHAT[tx->what], tx->id.devtype, rc == 0 ? "sent" : "NOT sent (will retry)");
     else
@@ -179,6 +183,17 @@ void fw_ant_scan(int want)
     lock_take();
     ant_mgr_scan_want(&mgr, want);
     lock_give();
+}
+
+int fw_ant_calibrate(void)
+{
+    if (!lock || !enabled_flag)
+        return -1;
+    lock_take();
+    int rc = ant_mgr_calibrate(&mgr, hal_clock_monotonic_ms());
+    ESP_LOGW(TAG, "manual zero requested: %s", rc == 0 ? "queued, one frame" : "refused (setting Off, meter not receiving, or a scan is open)");
+    lock_give();
+    return rc;
 }
 
 int fw_ant_pop(ant_event_t *e)

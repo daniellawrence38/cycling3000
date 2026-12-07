@@ -1010,6 +1010,48 @@ static void test_ant_builders_pinned_whole(void)
     TEST_ASSERT_EQUAL(-1, fw_nrf_build_ant_scan(b, FW_ANT_SCAN_MAX_S + 1));
 }
 
+static const uint8_t A_CAL_PM[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x0b, 0x01, 0xaa, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x34};
+
+/* Q62: the power meter manual zero request, kind 2, id 11, ANT+ page 0x01 with calibration ID 0xAA. */
+static void test_ant_calibration_request_pinned_whole_and_allowlisted(void)
+{
+    uint8_t b[FW_NRF_CMD_FRAME_LEN];
+    fw_nrf_frame_t f;
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_calibrate(b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(A_CAL_PM, b, 16);
+    TEST_ASSERT_EQUAL(16, fw_nrf_take_frame(b, 16, &f));
+    TEST_ASSERT_EQUAL(FW_NRF_KIND_CMD, f.kind);
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_POWER, f.id);
+    TEST_ASSERT_EQUAL(8, f.plen);
+    /* the allowlist of hal_nrf_ant_send: the old ANT frames and exactly this one, nothing else new */
+    TEST_ASSERT_TRUE(fw_nrf_is_ant_tx_frame(A_CAL_PM));
+    TEST_ASSERT_TRUE(fw_nrf_is_ant_tx_frame(A_OPEN_PM));
+    TEST_ASSERT_TRUE(fw_nrf_is_ant_tx_frame(A_CLOSE_HR));
+    TEST_ASSERT_TRUE(fw_nrf_is_ant_tx_frame(A_SCAN_30));
+    TEST_ASSERT_TRUE(fw_nrf_is_ant_tx_frame(A_SCAN_0));
+    uint8_t x[16];
+    /* other calibration IDs, other pages, other device types and other sub-commands are refused */
+    for (int i = 6; i < 14; i++) {
+        memcpy(x, A_CAL_PM, 16);
+        x[i] ^= 0x01;
+        TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(x));
+    }
+    memcpy(x, A_CAL_PM, 16);
+    x[5] = FW_ANT_DEV_HR; /* the same page to the heart-rate type */
+    TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(x));
+    memcpy(x, A_CAL_PM, 16);
+    x[4] = FW_NRF_KIND_STREAM;
+    TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(x));
+    memcpy(x, A_CAL_PM, 16);
+    x[0] = 0;
+    TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(x));
+    uint8_t off[16];
+    fw_nrf_build_power_on(off);
+    TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(off));
+    fw_nrf_build_buzzer(off, 0x18);
+    TEST_ASSERT_FALSE(fw_nrf_is_ant_tx_frame(off));
+}
+
 static fw_nrf_frame_t ant_mk(uint8_t kind, uint8_t id, const uint8_t *p, size_t n)
 {
     fw_nrf_frame_t f = {.kind = kind, .id = id, .payload = p, .plen = n};
@@ -1160,6 +1202,7 @@ int main(void)
     RUN_TEST(test_wake_other_paths);
     RUN_TEST(test_gnss_watchdog);
     RUN_TEST(test_ant_builders_pinned_whole);
+    RUN_TEST(test_ant_calibration_request_pinned_whole_and_allowlisted);
     RUN_TEST(test_ant_status_parser);
     RUN_TEST(test_ant_scan_result_parser);
     RUN_TEST(test_ant_data_parser);

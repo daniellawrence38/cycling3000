@@ -672,6 +672,182 @@ static void test_event_queue_drops_the_oldest(void)
     TEST_ASSERT_EQUAL(105, e.bpm);
 }
 
+/* ---------------------------------------------------------------- manual zero (Q62) */
+static void feed_cal(w_t *w, uint8_t id, int16_t off)
+{
+    uint8_t p[8] = {0x01, id, 0x01, 0xFF, 0xFF, 0xFF, (uint8_t)(uint16_t)off, (uint8_t)((uint16_t)off >> 8)};
+    feed_page(w, FW_ANT_DEV_POWER, p);
+}
+
+/* a world with the power meter bonded, the setting On, the link up and the channel live */
+static void cal_world(w_t *w)
+{
+    w_init(w);
+    ant_mgr_set_bond(&w->m, ANT_KIND_POWER, &PM);
+    ant_mgr_set_enabled(&w->m, 1);
+    w_run(w, 9000);
+    feed_status(w, FW_ANT_DEV_POWER, PM.num, PM.trans, FW_ANT_ST_CONNECTED);
+    pm_ev = 20;
+    feed_pm(w, 200, 80);
+    ant_event_t e;
+    while (ant_mgr_pop(&w->m, &e)) {}
+}
+
+static void test_calibration_nothing_sent_when_off_or_not_connected(void)
+{
+    w_t w;
+    w_init(&w);
+    ant_mgr_set_bond(&w.m, ANT_KIND_POWER, &PM);
+    TEST_ASSERT_EQUAL(-1, ant_mgr_calibrate(&w.m, w.now)); /* setting Off */
+    w_run(&w, 60000);
+    TEST_ASSERT_EQUAL(0, w.r.n);
+    ant_mgr_set_enabled(&w.m, 1); /* On, but the channel has not produced data */
+    w_run(&w, 9000);
+    int before = w.r.n;
+    TEST_ASSERT_EQUAL(-1, ant_mgr_calibrate(&w.m, w.now));
+    w_run(&w, 2000);
+    TEST_ASSERT_EQUAL(before, w.r.n);
+    TEST_ASSERT_EQUAL(0, count_what(&w.r, ANT_TX_CALIBRATE));
+    /* no power meter bonded at all */
+    w_t v;
+    w_init(&v);
+    ant_mgr_set_bond(&v.m, ANT_KIND_HR, &HR);
+    ant_mgr_set_enabled(&v.m, 1);
+    w_run(&v, 9000);
+    feed_status(&v, FW_ANT_DEV_HR, HR.num, HR.trans, FW_ANT_ST_CONNECTED);
+    feed_hr(&v, 100);
+    TEST_ASSERT_EQUAL(-1, ant_mgr_calibrate(&v.m, v.now));
+    /* Off again after being On: no frame, even if one was queued */
+    w_t x;
+    cal_world(&x);
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&x.m, x.now));
+    ant_mgr_set_enabled(&x.m, 0);
+    w_run(&x, 2000);
+    TEST_ASSERT_EQUAL(0, count_what(&x.r, ANT_TX_CALIBRATE));
+}
+
+static void test_calibration_exactly_one_frame_per_request(void)
+{
+    w_t w;
+    cal_world(&w);
+    int opens = count_what(&w.r, ANT_TX_OPEN);
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&w.m, w.now));
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&w.m, w.now)); /* a second press while queued adds nothing */
+    w_run(&w, 3000);
+    TEST_ASSERT_EQUAL(1, count_what(&w.r, ANT_TX_CALIBRATE));
+    TEST_ASSERT_EQUAL(opens, count_what(&w.r, ANT_TX_OPEN));
+    for (int i = 0; i < 200; i++) { /* 20 s: never again by itself, answer or no answer; pages keep coming */
+        w.now += 100;
+        feed_pm(&w, 200, 80);
+        w_step(&w);
+    }
+    TEST_ASSERT_EQUAL(1, count_what(&w.r, ANT_TX_CALIBRATE));
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&w.m, w.now)); /* the next request: one more */
+    w_run(&w, 1000);
+    TEST_ASSERT_EQUAL(2, count_what(&w.r, ANT_TX_CALIBRATE));
+}
+
+static void test_calibration_refused_send_is_retried_then_dropped(void)
+{
+    w_t w;
+    cal_world(&w);
+    w.r.fail_next = 2;
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&w.m, w.now));
+    w_run(&w, 2000);
+    TEST_ASSERT_EQUAL(1, count_what(&w.r, ANT_TX_CALIBRATE)); /* the third try went out, once */
+    /* a send that keeps failing is dropped once the screen has given up */
+    w.r.fail_next = 1000;
+    int n = w.r.n;
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&w.m, w.now));
+    w_run(&w, ANT_CAL_PENDING_MS + 2000);
+    w.r.fail_next = 0;
+    w_run(&w, 5000);
+    TEST_ASSERT_EQUAL(n, w.r.n);
+}
+
+static void test_calibration_not_during_a_scan_and_dropped_if_the_meter_goes(void)
+{
+    w_t w;
+    cal_world(&w);
+    ant_mgr_scan_want(&w.m, 1);
+    TEST_ASSERT_EQUAL(-1, ant_mgr_calibrate(&w.m, w.now));
+    ant_mgr_scan_want(&w.m, 0);
+    w_run(&w, 5000);
+    w_t v;
+    cal_world(&v);
+    TEST_ASSERT_EQUAL(0, ant_mgr_calibrate(&v.m, v.now));
+    ant_mgr_scan_want(&v.m, 1); /* Add sensor opened before the frame went: it does not go */
+    w_run(&v, 1000);
+    TEST_ASSERT_EQUAL(0, count_what(&v.r, ANT_TX_CALIBRATE));
+    ant_mgr_scan_want(&v.m, 0);
+    w_run(&v, 10000);
+    TEST_ASSERT_EQUAL(0, count_what(&v.r, ANT_TX_CALIBRATE)); /* dropped, not sent late */
+    /* the meter forgotten */
+    w_t x;
+    cal_world(&x);
+    ant_mgr_calibrate(&x.m, x.now);
+    ant_mgr_set_bond(&x.m, ANT_KIND_POWER, NULL);
+    w_run(&x, 2000);
+    TEST_ASSERT_EQUAL(0, count_what(&x.r, ANT_TX_CALIBRATE));
+}
+
+static void test_calibration_frame_is_the_pinned_one(void)
+{
+    /* the manager asks for ANT_TX_CALIBRATE; the glue builds exactly the frame pinned whole in
+       test_nrf_proto.c (kind 2, id 11, 01 AA FF FF FF FF FF FF) */
+    static const uint8_t PINNED[16] = {0xa5, 0x0c, 0x6f, 0xf1, 0x02, 0x0b, 0x01, 0xaa, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x8c, 0x34};
+    w_t w;
+    cal_world(&w);
+    ant_mgr_calibrate(&w.m, w.now);
+    w_run(&w, 1000);
+    int idx = -1;
+    for (int i = 0; i < w.r.n; i++)
+        if (w.r.tx[i].what == ANT_TX_CALIBRATE)
+            idx = i;
+    TEST_ASSERT_TRUE(idx >= 0);
+    TEST_ASSERT_EQUAL(FW_ANT_DEV_POWER, w.r.tx[idx].id.devtype);
+    uint8_t b[16];
+    TEST_ASSERT_EQUAL(16, fw_nrf_build_ant_calibrate(b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(PINNED, b, 16);
+}
+
+static void test_calibration_responses_become_events_and_never_power(void)
+{
+    w_t w;
+    cal_world(&w);
+    ant_event_t e;
+    w.now += 100;
+    feed_cal(&w, 0xAC, -123);
+    TEST_ASSERT_EQUAL(1, ant_mgr_pop(&w.m, &e));
+    TEST_ASSERT_EQUAL(ANT_EV_CAL, e.kind);
+    TEST_ASSERT_EQUAL(1, e.cal_ok);
+    TEST_ASSERT_EQUAL(-123, e.cal_offset);
+    TEST_ASSERT_EQUAL(0, ant_mgr_pop(&w.m, &e)); /* and no power event beside it */
+    feed_cal(&w, 0xAF, 7);
+    TEST_ASSERT_EQUAL(1, ant_mgr_pop(&w.m, &e));
+    TEST_ASSERT_EQUAL(ANT_EV_CAL, e.kind);
+    TEST_ASSERT_EQUAL(0, e.cal_ok);
+    TEST_ASSERT_EQUAL(7, e.cal_offset);
+    /* other calibration IDs: auto-zero support 0x12, custom 0xBB, 0xBD, CTF 0x10: no event, no power */
+    static const uint8_t ids[] = {0x12, 0xBB, 0xBD, 0x10, 0xAA, 0x00};
+    for (unsigned i = 0; i < sizeof ids; i++) {
+        feed_cal(&w, ids[i], 99);
+        TEST_ASSERT_EQUAL(0, ant_mgr_pop(&w.m, &e));
+    }
+    /* a page 0x01 from the heart-rate type is not ours; and pages while the zero-power timer runs do not
+       turn page 0x01 into a power event */
+    uint8_t p[8] = {0x01, 0xAC, 0, 0xFF, 0xFF, 0xFF, 5, 0};
+    w.now += 3000;
+    feed_page(&w, FW_ANT_DEV_POWER, p);
+    TEST_ASSERT_EQUAL(1, ant_mgr_pop(&w.m, &e));
+    TEST_ASSERT_EQUAL(ANT_EV_CAL, e.kind);
+    TEST_ASSERT_EQUAL(0, ant_mgr_pop(&w.m, &e));
+    /* Off: ignored */
+    ant_mgr_set_enabled(&w.m, 0);
+    feed_cal(&w, 0xAC, 1);
+    TEST_ASSERT_EQUAL(0, ant_mgr_pop(&w.m, &e));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -693,5 +869,11 @@ int main(void)
     RUN_TEST(test_hr_and_power_events);
     RUN_TEST(test_other_frames_are_ignored);
     RUN_TEST(test_event_queue_drops_the_oldest);
+    RUN_TEST(test_calibration_nothing_sent_when_off_or_not_connected);
+    RUN_TEST(test_calibration_exactly_one_frame_per_request);
+    RUN_TEST(test_calibration_refused_send_is_retried_then_dropped);
+    RUN_TEST(test_calibration_not_during_a_scan_and_dropped_if_the_meter_goes);
+    RUN_TEST(test_calibration_frame_is_the_pinned_one);
+    RUN_TEST(test_calibration_responses_become_events_and_never_power);
     return UNITY_END();
 }

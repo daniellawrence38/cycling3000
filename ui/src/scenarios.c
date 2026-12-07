@@ -495,6 +495,19 @@ static void f_sensors_ant_off(ui_model_t *m)
     m->v.power_state = CC_SENS_OFF;
     m->v.hr_state = CC_SENS_OFF;
 }
+static void f_pm_ant_done(ui_model_t *m)
+{
+    f_sensors_ant(m);
+    pm(m, UI_CAL_DONE);
+    m->v.ant_on = 1;
+    set_str(m->pm_name, sizeof m->pm_name, "ANT+ power");
+    set_str(m->pm_id4, sizeof m->pm_id4, "54321");
+}
+static void f_pm_ant_unsupported(ui_model_t *m)
+{
+    f_pm_ant_done(m);
+    m->cal = UI_CAL_UNSUPPORTED;
+}
 static void f_settings_ant(ui_model_t *m)
 {
     f_list(m);
@@ -609,6 +622,8 @@ const ui_scenario_t ui_scenarios[] = {
     {"AddSensor", "ant_only", SCR_ADD_SENSOR, f_add_ant},
     {"Sensors", "ant_on", SCR_SENSORS, f_sensors_ant},
     {"Sensors", "ant_off", SCR_SENSORS, f_sensors_ant_off},
+    {"PowerMeter", "ant_done", SCR_POWER_METER, f_pm_ant_done},
+    {"PowerMeter", "ant_unsupported", SCR_POWER_METER, f_pm_ant_unsupported},
     {"Settings", "ant_on", SCR_SETTINGS, f_settings_ant},
     /* light theme variants (board name as the dark screen, scenario light_*) */
     {"Main", "light_only", SCR_MAIN, f_main_lt},

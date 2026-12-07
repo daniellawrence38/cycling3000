@@ -575,7 +575,9 @@ alternating between 600 and 2000 in room light never causes the stock backlight 
 
 So `0xE2 0x02` is the power/reset sub-tag (`payload[2] == 0x00` for the whole unit, `0x07` for the
 GNSS receiver), and `0xE2 0x01` is the buzzer. Our firmware sends only `SendPowerOffCmd`
-(`e2 02 00 00 00 00 00 00`, approved in Q38).
+(`e2 02 00 00 00 00 00 00`, approved in Q38), the buzzer and, only while the ANT+ setting is On, the four ANT+
+frames of Q61 and the one power-meter calibration request of Q62 (`01 AA FF FF FF FF FF FF`, kind 2, id 11,
+sent on the rider's CALIBRATE ZERO).
 
 ---
 
@@ -586,7 +588,10 @@ projects and is unverified on our unit.** None of it was run here and none of it
 approved ANT+ behind a setting (default Off), and the firmware now sends the four frames below (open
 channel, close channel, scan, scan stop) **only while that setting is On**; with it Off it sends no ANT+
 frame, as before. The design, the rules taken from the pitfalls and the bench checks are in
-`QUESTIONS.md` Q61; `fw/main/ant_mgr.c` is the manager and `IDEAS.md` I14 says it was built. Each fact says which
+`QUESTIONS.md` Q61. **Update, 7 December 2026 (Q62):** one transmit page is now sent too, the power-meter manual zero
+request (kind 2, id 11, `01 AA FF FF FF FF FF FF`), only while the setting is On and only when the rider presses
+CALIBRATE ZERO; the answer is a page 0x01 with calibration ID 0xAC (success) or 0xAF (failed), and the nRF's
+transmit acknowledgement is never read as success (pitfall 7). `fw/main/ant_mgr.c` is the manager and `IDEAS.md` I14 says it was built. Each fact says which
 project and file it came from and whether that project's unit was a C606 or a CC700. A C606 is a
 different SKU, so a C606 fact is not a CC700 fact.
 

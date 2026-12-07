@@ -59,6 +59,7 @@
 #define ANT_SCAN_STOP_WAIT_MS 2000u
 #define ANT_SCAN_ENTRY_AGE_MS 30000u
 #define ANT_ZERO_POWER_MS 2000u   /* repeated event count for this long reports 0 W and 0 rpm */
+#define ANT_CAL_PENDING_MS 8000u  /* a calibration request not yet sent by then is dropped (the screen gives up at 10 s) */
 #define ANT_SCAN_MAX 8
 #define ANT_EV_MAX 16
 
@@ -72,7 +73,7 @@ typedef struct {
 } ant_id_t;
 
 /* What the manager asks the glue to send. */
-typedef enum { ANT_TX_OPEN, ANT_TX_CLOSE, ANT_TX_SCAN, ANT_TX_SCAN_STOP } ant_tx_kind_t;
+typedef enum { ANT_TX_OPEN, ANT_TX_CLOSE, ANT_TX_SCAN, ANT_TX_SCAN_STOP, ANT_TX_CALIBRATE } ant_tx_kind_t;
 typedef struct {
     ant_tx_kind_t what;
     ant_id_t id;     /* OPEN: all three; CLOSE: devtype */
@@ -86,7 +87,7 @@ typedef enum { ANT_CH_NONE = 0, ANT_CH_WAIT, ANT_CH_OPENING, ANT_CH_LIVE, ANT_CH
 /* What the sensor reads as, for the core's sensor state. */
 typedef enum { ANT_ST_OFF = 0, ANT_ST_SEARCHING, ANT_ST_OK, ANT_ST_LOST } ant_st_t;
 
-typedef enum { ANT_EV_HR = 1, ANT_EV_POWER } ant_ev_kind_t;
+typedef enum { ANT_EV_HR = 1, ANT_EV_POWER, ANT_EV_CAL } ant_ev_kind_t;
 typedef struct {
     ant_ev_kind_t kind;
     uint32_t at_ms;
@@ -94,6 +95,8 @@ typedef struct {
     int watts;
     int has_cadence;
     int rpm;
+    int cal_ok;     /* ANT_EV_CAL: 1 calibration response success (0xAC), 0 calibration failed (0xAF) */
+    int cal_offset; /* ANT_EV_CAL: the signed calibration data, bytes 6-7 */
 } ant_event_t;
 
 typedef struct {
@@ -133,6 +136,8 @@ typedef struct {
     uint8_t scan_end_seen;
     uint32_t scan_sent_ms, scan_end_ms, scan_stop_ms, last_close_ms, last_tx_ms;
     uint8_t tx_any;
+    uint8_t cal_pending;   /* a manual zero request waits for its frame (ant_mgr_calibrate) */
+    uint32_t cal_req_ms;
     ant_scan_ent_t scan[ANT_SCAN_MAX];
     int n_scan;
     ant_event_t ev[ANT_EV_MAX];
@@ -151,6 +156,14 @@ void ant_mgr_set_enabled(ant_mgr_t *m, int on);
 int ant_mgr_set_bond(ant_mgr_t *m, int kind, const ant_id_t *id);
 /* Add sensor is open (1) or closed (0). Clears the scan list when it opens. Effective only while enabled. */
 void ant_mgr_scan_want(ant_mgr_t *m, int want);
+
+/* The rider asked for a manual zero of the ANT+ power meter (Q62). Refused (-1, nothing queued) unless the
+ * setting is On, a power meter is bonded and its channel is receiving, and no scan is wanted or running.
+ * Otherwise queues exactly one calibration frame (ANT_TX_CALIBRATE) for ant_mgr_step and returns 0; a
+ * second call while one is queued queues nothing more. The frame is dropped if it has not gone out in
+ * ANT_CAL_PENDING_MS or the conditions end. The answer arrives as an ANT_EV_CAL event, from a page 0x01
+ * with calibration ID 0xAC or 0xAF; the transmit acknowledgement is never read (pitfall 7). */
+int ant_mgr_calibrate(ant_mgr_t *m, uint32_t now_ms);
 
 /* One verified frame from the nRF. Ignored while disabled. */
 void ant_mgr_on_frame(ant_mgr_t *m, uint32_t now_ms, const fw_nrf_frame_t *f);

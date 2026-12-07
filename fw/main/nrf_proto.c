@@ -3,6 +3,8 @@
  * from the 4 November 2026 capture. docs/NRF-PROTOCOL.md has the evidence for every byte. */
 #include "nrf_proto.h"
 
+#include <string.h>
+
 uint16_t fw_nrf_crc16(const uint8_t *p, size_t n)
 {
     uint16_t crc = 0;
@@ -561,6 +563,23 @@ int fw_nrf_build_ant_scan(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint16_t seconds)
                                 0x00};
     return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_ID_SCAN, payload, sizeof payload, out,
                               FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_build_ant_calibrate(uint8_t out[FW_NRF_CMD_FRAME_LEN])
+{
+    const uint8_t payload[8] = {0x01, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_DEV_POWER, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_is_ant_tx_frame(const uint8_t frame[FW_NRF_CMD_FRAME_LEN])
+{
+    static const uint8_t CAL[8] = {0x01, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    if (frame[0] != FW_NRF_SYNC || frame[2] != FW_NRF_SYNC2 || frame[4] != FW_NRF_KIND_CMD)
+        return 0;
+    if ((frame[5] == FW_ANT_ID_CHANNEL && frame[6] == 0x17) || (frame[5] == FW_ANT_ID_SCAN && frame[6] == 0xE1))
+        return 1;
+    return frame[5] == FW_ANT_DEV_POWER && memcmp(frame + 6, CAL, sizeof CAL) == 0;
 }
 
 int fw_nrf_parse_ant_status(const fw_nrf_frame_t *f, fw_ant_status_t *out)

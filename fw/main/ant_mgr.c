@@ -38,6 +38,7 @@ void ant_mgr_set_enabled(ant_mgr_t *m, int on)
     if (on == m->enabled)
         return;
     m->enabled = (uint8_t)on;
+    m->cal_pending = 0;
     for (int i = 0; i < 2; i++) {
         ant_ch_t *c = &m->ch[i];
         if (on) {
@@ -75,6 +76,8 @@ int ant_mgr_set_bond(ant_mgr_t *m, int kind, const ant_id_t *id)
         c->owned = 0;
     }
     ch_forget_data(c);
+    if (kind == ANT_KIND_POWER)
+        m->cal_pending = 0;
     c->fails = 0;
     c->due_ms = 0;
     c->pages = c->ignored = 0;
@@ -209,6 +212,16 @@ static void on_data(ant_mgr_t *m, uint32_t now_ms, int idx, const uint8_t *p)
         }
         return;
     }
+    ant_cal_t cal;
+    if (p[0] == ANT_PAGE_CALIBRATION) { /* never power data; an 0xAC or 0xAF is the answer to a zero request */
+        if (ant_cal_decode(p, &cal)) {
+            e.kind = ANT_EV_CAL;
+            e.cal_ok = cal.success;
+            e.cal_offset = cal.offset;
+            push(m, &e);
+        }
+        return;
+    }
     ant_pwr_sample_t s;
     if (ant_pwr_feed(&c->pwr, now_ms, p, &s)) {
         c->last_event_ms = now_ms;
@@ -270,6 +283,18 @@ void ant_mgr_on_frame(ant_mgr_t *m, uint32_t now_ms, const fw_nrf_frame_t *f)
     }
 }
 
+int ant_mgr_calibrate(ant_mgr_t *m, uint32_t now_ms)
+{
+    const ant_ch_t *c = &m->ch[0];
+    if (!m->enabled || !c->have || c->st != ANT_CH_LIVE || m->scan_want || m->scan_active || m->scan_stopping)
+        return -1;
+    if (!m->cal_pending) {
+        m->cal_pending = 1;
+        m->cal_req_ms = now_ms;
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------------ time and frames out */
 static void timers(ant_mgr_t *m, uint32_t now_ms)
 {
@@ -318,6 +343,21 @@ int ant_mgr_step(ant_mgr_t *m, uint32_t now_ms, int link_running, uint32_t ref_m
             m->last_close_ms = now_ms;
         }
         return ok;
+    }
+
+    /* 1b. the manual zero request: one frame per request, only while the power channel is receiving */
+    if (m->cal_pending) {
+        const ant_ch_t *pc = &m->ch[0];
+        if (!m->enabled || !pc->have || pc->st != ANT_CH_LIVE || m->scan_want || m->scan_active || m->scan_stopping ||
+            now_ms - m->cal_req_ms >= ANT_CAL_PENDING_MS) {
+            m->cal_pending = 0;
+        } else {
+            ant_tx_t tx = {.what = ANT_TX_CALIBRATE, .id = {FW_ANT_DEV_POWER, pc->id.num, pc->id.trans}};
+            int ok = do_send(m, now_ms, send, ctx, &tx);
+            if (ok)
+                m->cal_pending = 0;
+            return ok;
+        }
     }
 
     /* 2. the scan */
