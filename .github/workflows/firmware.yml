@@ -1,0 +1,67 @@
+# Builds the unit's firmware (app.bin for ota_1) on every push that can change it, and uploads it as the
+# artifact `cc700-fw` for the phone app to download and flash (docs/PHONE-FLASH.md, "From GitHub").
+# Build only: nothing here flashes anything or talks to a device. Same script as on the PC (make fw-build),
+# so the same checks apply: pinned ESP-IDF, no warnings, app.bin within ota_1.
+name: firmware
+
+on:
+  push:
+    paths:
+      - "fw/**"
+      - "core/**"
+      - "hal/**"
+      - "ui/**"
+      - "tools/fw_build.sh"
+      - "tools/fw_check.py"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Must match fw/IDF_VERSION; fw_build.sh refuses any other version.
+    container: espressif/idf:v5.5.6
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app.bin
+        shell: bash
+        run: |
+          # The checkout belongs to another user inside the container; without this git refuses to run and
+          # ESP-IDF cannot stamp the image with the commit.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" > /dev/null
+          sh tools/fw_build.sh
+
+      - name: Check the stamp and write build-info.json
+        shell: bash
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          # ESP-IDF stamps the image (app description, bytes 48..79) from `git describe`; the phone app
+          # refuses a download whose stamp does not start with this commit, so fail here first.
+          stamp=$(dd if=build/fw/app.bin bs=1 skip=48 count=32 2>/dev/null | tr -d '\0')
+          echo "image stamp: $stamp, commit: $short"
+          case "$stamp" in "$short"*) ;; *) echo "::error::image stamp '$stamp' is not commit $short"; exit 1;; esac
+          mkdir -p out
+          cp build/fw/app.bin out/app.bin
+          printf '{"sha":"%s","short":"%s","branch":"%s","run":%s,"built":"%s"}\n' \
+            "$GITHUB_SHA" "$short" "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > out/build-info.json
+          cat out/build-info.json
+          sha256sum out/app.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cc700-fw
+          path: |
+            out/app.bin
+            out/build-info.json
+          retention-days: 90
+          if-no-files-found: error
