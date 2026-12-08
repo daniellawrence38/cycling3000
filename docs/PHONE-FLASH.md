@@ -37,5 +37,5 @@ See Q58. A BLE update would write over stock ota_0 and put flash-write code in t
 ## Not verified
 
 - Nothing has run on hardware. The ROM protocol is implemented from Espressif's public serial-protocol and boot-mode documentation and tested only against a fake ROM written by the same hand, so a misreading would be shared by both.
-- `:app` (`UsbCdcPort`, `UsbPermission`, `FirmwareSection`, the manifest and `usb_device_filter.xml`) has not been compiled; there is no Android SDK here.
+- `:app` compiles: Daniel built it in Android Studio on 8 December 2026 with no changes needed. It has not yet run against the unit.
 - Open protocol points, to settle on the first real run: the exact DTR/RTS entry sequence for the USB-Serial/JTAG port (`UsbJtagReset.kt`); the length of the ROM's status field on the S3 (the code accepts 2 or 4 bytes); the S3 ROM's reading of FLASH_BEGIN's fifth word (sent as 0) and of the erase size; the chip check (READ_REG 0x40001000 must read 9); whether the unit re-enumerates on reset (the port reports a clear error if it does).

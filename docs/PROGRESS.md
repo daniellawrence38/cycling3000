@@ -1327,3 +1327,5 @@ Daniel asked for firmware updates from his phone (Q58). USB-OTG chosen over BLE 
 **Verified.** `gradle :sync:test`: 43 tests, 0 failures (14 new, `FlasherTest`), against a fake ROM over a 16 MB simulated flash that checks checksums, sequence numbers, block sizes and command order and records every erase and write. A full flash leaves the image at 0x7F0000 and every other byte of flash at 0xFF; MD5 mismatch, bad magic, oversize, wrong-chip image, SYNC failure, wrong chip on the device, a dropped link and cancel all fail cleanly before or without writing outside ota_1.
 **Not verified:** nothing has run on the unit or any USB device; `:app` has not been compiled here (no Android SDK); the protocol is from Espressif's public documentation and the fake was written from the same reading. See PHONE-FLASH.md, Not verified.
 
+
+**8 December 2026.** Daniel built `:app` in Android Studio with the Firmware section; it compiled without changes. Next: the first phone flash, with the image already on the unit, so the only new thing is the path.
