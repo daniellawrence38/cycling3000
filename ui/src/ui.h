@@ -135,6 +135,9 @@ lv_obj_t *ui_text(lv_obj_t *p, int x, int y, int w, int lh, const lv_font_t *f, 
 int ui_text_w(const lv_font_t *f, int letter_space, const char *s);
 /* Baseline (y) of the last text placed by ui_text, for aligning a unit to a number. */
 extern int ui_last_baseline;
+/* The build's identity for the Settings screen's Firmware row: the firmware sets it at start from the image's
+ * own version stamp (the git commit, as esp_app_get_description() reports it). Empty in the simulator. */
+extern const char *ui_build_id;
 /* Text whose baseline sits at base_y (CSS align-items: baseline). Returns the label. */
 lv_obj_t *ui_text_base(lv_obj_t *p, int x, int base_y, const lv_font_t *f, uint32_t color, lv_text_align_t al,
                        int letter_space, const char *s);

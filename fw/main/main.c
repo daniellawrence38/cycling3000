@@ -18,6 +18,7 @@
 #include "cc700/calib.h"
 #include "cc700/core.h"
 #include "cc700/provisional.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -511,6 +512,8 @@ void app_main(void)
                                 FS_EMMC_MODE == 4 ? (void *)&only_cc700 : NULL, 5, NULL, 1);
         return;
     }
+    ui_build_id = esp_app_get_description()->version; /* the commit stamp, shown under Settings > Firmware */
+    ESP_LOGI(TAG, "build %s", ui_build_id);
     fw_log_file_init();
     fw_sensors_start();
     /* Core 1 for the core task; NimBLE's host runs on core 0 by default. 16 KB stack: the model is

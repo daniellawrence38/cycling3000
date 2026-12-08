@@ -729,6 +729,8 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
 }
 
 /* ------------------------------------------------------------------ 24 Settings */
+const char *ui_build_id = "";
+
 void scr_settings(lv_obj_t *r, const ui_model_t *m)
 {
     const cc_settings_t *s = &m->v.settings;
@@ -738,7 +740,9 @@ void scr_settings(lv_obj_t *r, const ui_model_t *m)
     int tzm = s->tz_min;
     snprintf(tz, sizeof tz, "UTC%c%d:%02d", tzm < 0 ? '-' : '+', (tzm < 0 ? -tzm : tzm) / 60, (tzm < 0 ? -tzm : tzm) % 60);
     const char *names[6] = {"Brightness", "Screen off", "Units", "Auto-pause", "Time zone", "Firmware"};
-    const char *subs[6] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Set by the phone", ""};
+    char build[40] = "";
+    if (ui_build_id && ui_build_id[0]) snprintf(build, sizeof build, "Build %.32s", ui_build_id);
+    const char *subs[6] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Set by the phone", build};
     const char *vals[6] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
                            s->autopause ? "On" : "Off", tz, CC_FW_STRING};
     ui_status(r, m);
