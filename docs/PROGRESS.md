@@ -1461,7 +1461,8 @@ this session's to Q63 (phone flash) and Q64 (GitHub builds). Next new question: 
 **Open ends, in order.**
 1. PR `ccr-6c3c11f3-0qbuwz` to main once Daniel is happy (CI then builds main too).
 2. The bench checks for the merged work: intro feel, boot guard, ANT+ HR and power, ANT+ zero (Q60 to Q62).
-3. Phone flasher, untested on hardware: cancel part-way and a pulled cable (both should leave ota_1 partly
-   written and the unit still bootable from the last good image only after a fresh flash; flash again).
+3. Phone flasher, untested on hardware: cancelling part-way and pulling the cable. Either leaves ota_1
+   partly written while otadata still selects it; the bootloader should then reject ota_1 and fall back
+   to stock ota_0 (expected, not seen). The fix is to flash again from the phone.
 4. GitHub's Node 20 deprecation warning on `actions/checkout@v4` and `upload-artifact@v4`: harmless now,
    bump the action versions when v5 releases are current.
