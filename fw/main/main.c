@@ -520,7 +520,14 @@ static void core_task(void *arg)
             ui_app_render();
         if (wait > 10)
             wait = 10;
-        vTaskDelay(pdMS_TO_TICKS(wait ? wait : 1));
+        /* Always block for at least one tick. At the default 100 Hz tick, pdMS_TO_TICKS of anything under
+           10 ms is 0, and vTaskDelay(0) only yields: this priority-5 task then never lets core 1's idle
+           task run. Since the boot guard turned on the idle-task check for core 1 with a panic
+           (sdkconfig.defaults, CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1), that reset the unit about 30 s
+           after boot whenever the screen was busy enough to keep wait under 10 ms (Daniel, 8 December:
+           "turns off after about thirty seconds ... even if I'm touching the screen"). */
+        TickType_t ticks = pdMS_TO_TICKS(wait);
+        vTaskDelay(ticks ? ticks : 1);
     }
 }
 

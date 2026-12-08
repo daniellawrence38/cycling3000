@@ -1466,3 +1466,15 @@ this session's to Q63 (phone flash) and Q64 (GitHub builds). Next new question: 
    to stock ota_0 (expected, not seen). The fix is to flash again from the phone.
 4. GitHub's Node 20 deprecation warning on `actions/checkout@v4` and `upload-artifact@v4`: harmless now,
    bump the action versions when v5 releases are current.
+
+## Fix: unit reset about 30 s after boot · 8 December 2026
+
+Daniel: on `7f60489` the unit "turns off after about thirty seconds if you don't start a ride, even if I'm
+touching the screen". Cause: the merged boot guard (`1bd8541`) turned on the task watchdog's idle-task check
+for core 1 with a panic (`CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1`, `_PANIC`, 30 s at boot). The core task
+(priority 5, core 1) ends each loop with `vTaskDelay(pdMS_TO_TICKS(wait))`; at the default 100 Hz tick any
+`wait` under 10 ms is 0 ticks, a bare yield, so core 1's idle task never ran while the screen was busy and the
+watchdog reset the unit at the end of the 30 s boot timeout (and the intro, by design, does not replay after a
+watchdog reset, so it looked like the unit going off). Fixed in `fw/main/main.c`: the loop always blocks at
+least one tick (10 ms, the same as the old `wait == 10` case). Not verified on the unit; the boot guard's
+log on the eMMC would show "reset reason: TASK WATCHDOG" for the failing build.
