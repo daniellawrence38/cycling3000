@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -80,7 +81,7 @@ class FirmwareModel(private val app: Application) : AndroidViewModel(app) {
     fun pick(uri: Uri) {
         if (_ui.value.running) return
         viewModelScope.launch {
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "app.bin"
+            val name = withContext(Dispatchers.IO) { displayName(uri) }
             try {
                 val bytes = withContext(Dispatchers.IO) {
                     // One byte more than ota_1 holds is enough to know it is too big without reading a huge file.
@@ -95,6 +96,16 @@ class FirmwareModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** The file's name as the picker shows it; the URI's last segment is only a document ID (msf:1000019675). */
+    private fun displayName(uri: Uri): String =
+        try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+            }
+        } catch (e: RuntimeException) {
+            null
+        } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "app.bin"
 
     fun clear() {
         if (!_ui.value.running) _ui.value = FirmwareUi()

@@ -1329,3 +1329,5 @@ Daniel asked for firmware updates from his phone (Q58). USB-OTG chosen over BLE 
 
 
 **8 December 2026.** Daniel built `:app` in Android Studio with the Firmware section; it compiled without changes. Next: the first phone flash, with the image already on the unit, so the only new thing is the path.
+
+**First phone flash, 8 December 2026.** Daniel flashed `2c303cc` (the image already on the unit) from the phone: done, MD5 matched, the unit restarted. The phone path works end to end on this unit. Fixed the file label (it showed the document ID `msf:…`; it now asks the picker for the file's name). Next: confirm the unit runs normally after the restart, then a flash of a new build.
