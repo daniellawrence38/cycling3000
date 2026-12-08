@@ -915,23 +915,23 @@ Needs Daniel on the unit (nothing here touched hardware):
 4. Also try the same over Bluetooth (ANT+ Off or a BLE-bonded meter): the flow is unchanged and should still give ZERO SET.
 5. With the setting Off, confirm nothing is sent (the status log says `0 frame(s) sent`).
 
-### Q63 · updating the firmware from the phone (Daniel's request) · open
+### Q63 · updating the firmware from the phone (Daniel's request) · answered 8 December 2026
 Question: Daniel asked on 7 December 2026 for firmware updates from his Android phone. Over-the-air updates were out of scope for v1 (START-HERE rule 4). How should the phone do it?
 Options: (a) BLE over-the-air update: the firmware receives an image and writes it to flash; (b) USB-OTG: the phone is the USB host and talks to the ESP32-S3 ROM bootloader through the unit's USB-Serial/JTAG port, as esptool does from the PC.
 Default used: (b). Built in `android/sync/.../flash/` (pure Kotlin, tested against a simulated ROM) and `android/app/.../usb/` plus a Firmware section on the Unit tab; see `docs/PHONE-FLASH.md`. It writes ota_1 only and never otadata, so it is the same envelope as `tools\fw\flash_app.ps1` up to the verify step; switching otadata and going back to stock stay PC jobs.
 Why (b): BLE OTA needs a writable OTA slot. With ota_1 running, the only other slot is stock ota_0, which an update would overwrite, and it would put flash-write code in the firmware, losing the property proved in Q29 (no flash or eFuse write entry point in the linked image). The firmware is unchanged by (b).
 Not verified: nothing has run on the unit; `:app` has not been compiled (no Android SDK here). Open protocol points are listed in PHONE-FLASH.md.
 Why it matters: first code in the repository that writes to the unit's flash, even though the unit's own firmware still cannot.
-Answer:
+Answer: **USB-OTG, as built.** Daniel chose USB-C to C from the phone over BLE OTA. Proven on the unit 8 December 2026: `2c303cc` (same image) and then `7f60489` (a new one) flashed from his Samsung phone; MD5 matched both times, the unit restarted itself, and Settings > Firmware showed `Build 7f60489`.
 
-### Q64 · the phone pulls firmware builds from GitHub (Daniel's request) · open
+### Q64 · the phone pulls firmware builds from GitHub (Daniel's request) · answered 8 December 2026
 Question: Daniel wants the app to fetch the latest firmware build and flash it, instead of copying `app.bin` to the phone by hand. How does the phone get the build, given the repository is private?
 Options: (a) a fine-grained GitHub token held on the phone, used to list and download the Actions artifact `cc700-fw`; (b) publish builds somewhere public or on a server of Daniel's; (c) keep copying by hand.
 Default used: (a). `GitHubBuilds` (`android/sync/.../flash/`) lists the artifacts of `daniellawrence38/cycling3000` and downloads one; the Firmware section shows the latest five. Scope: a fine-grained token limited to the one repository with Actions: read only, and nothing else. It is stored like the Intervals.icu key (Tink AEAD under an Android Keystore key, own slot `GITHUB`), shown only as set or not set, never logged or put in a message, and never written to the repository, a document or a test (tests use fake strings and a mock server). It is sent only to api.github.com; the redirect to GitHub's storage host is followed without it. A build is used only if its recorded sha matches GitHub's, the image passes the usual checks, and its version stamp starts with the build's short sha.
 Why (a): the repository is private, so an unauthenticated download is impossible, and (b) would publish the firmware or add a server to run. The token can read build artifacts and workflow logs of one repository and nothing more; it cannot push or change anything.
 Not verified: nothing has run against the real GitHub API or on a phone; `:app` has not been compiled (no Android SDK here). The artifact name `cc700-fw` and the shape of `build-info.json` match `.github/workflows/firmware.yml`.
 Why it matters: first credential for the repository's own host on the phone, and it feeds the code that writes the unit's flash.
-Answer:
+Answer: **(a), as built.** Daniel made the fine-grained token (cycling3000 only, Actions: read) and saved it in the app. 8 December 2026: the app listed the CI builds, downloaded `7f60489`, passed the sha and stamp checks and flashed it.
 
 ## Document errors
 

@@ -1424,3 +1424,44 @@ Daniel asked for firmware updates from his phone (Q63). USB-OTG chosen over BLE 
 **Which build is running.** After the phone flash the unit's Settings > Firmware showed `v0.1.0`: that is the fixed `CC_FW_STRING` in `core/include/cc700/version.h`, the same for every build, so it cannot show whether a new image is running. The Firmware row now has a second line, `Build <stamp>`, from the image's own version stamp (`esp_app_get_description()->version`, the git commit, the same stamp the phone app and `flash_app.ps1` show before flashing); the boot log prints it too. The simulator leaves it empty, so screenshots are unchanged. Host tests 28 of 28 and the simulator build pass; **the firmware build was not run here (no ESP-IDF)**, so `make fw-build` on the PC is the check. `esp_app_format` added to the component's requirements (read-only; no OTA or flash-write code).
 
 **Firmware built by GitHub Actions, 8 December 2026.** `.github/workflows/firmware.yml` runs `tools/fw_build.sh` in `espressif/idf:v5.5.6` on every push that touches `fw/`, `core/`, `hal/` or `ui/`, checks the image stamp equals the commit and uploads `app.bin` with `build-info.json` as the artifact `cc700-fw` (kept 90 days). First run on `58e4c6e`: success, no warnings, `app.bin` 1,416,288 bytes (17 %), stamp `58e4c6e`. That run is also the first firmware compile of the Settings `Build <stamp>` row (`0f498d3`). The phone app lists and downloads these builds (Q64, `GitHubBuilds`, 60 `:sync` tests); `:app` not yet compiled with it.
+
+## Handover · 8 December 2026 · phone firmware updates working end to end
+
+**State.** Branch `ccr-6c3c11f3-0qbuwz` holds everything: main at `2c303cc` (trainer), the other session's
+branch `ccr-39886efc-xom3ph` (light theme, power-on intro, boot guard, AD350, ANT+ and ANT+ zero offset,
+merged in `7f60489`), and this session's work. **None of this is on main yet**; main still lacks the
+light theme and ANT+ as well as the phone flasher. A PR from this branch to main is the next tidy-up
+(not opened; Daniel's call).
+
+**On the unit:** `7f60489`, flashed from the phone via GitHub. Daniel saw the new rows (Theme, ANT+
+sensors) and `Build 7f60489` under Settings > Firmware. The intro, boot guard and ANT+ have otherwise not
+been exercised on the unit; their bench checks are in Q60 to Q62.
+
+**How a firmware update now works.**
+1. Push a change to `fw/`, `core/`, `hal/` or `ui/` on any branch. `.github/workflows/firmware.yml` builds
+   it with `tools/fw_build.sh` in `espressif/idf:v5.5.6` (about 4 minutes) and uploads artifact `cc700-fw`
+   (`app.bin`, `build-info.json`, kept 90 days). It fails on any warning or a stamp that is not the commit.
+2. On the phone: Unit > Firmware > Refresh, tap the build, check the version, plug in the USB-C to C cable,
+   Flash to ota_1. The app verifies by MD5 and restarts the unit.
+3. On the unit: Settings > Firmware shows `Build <commit>`.
+The PC path (`make fw-build`, `tools\fw\flash_app.ps1`) still works and is the only way to switch
+otadata or go back to stock (`restore_stock.ps1`).
+
+**What the phone can and cannot write:** ota_1 at 0x7F0000 only (private constant, test-enforced), plus the
+ESP32-S3's RTC watchdog and force-download registers. Never otadata, bootloader, partition table, ota_0,
+nvs. Firmware itself still has no flash-write code (Q29).
+
+**Credentials.** The phone holds a fine-grained GitHub token (cycling3000 only, Actions: read) in the
+app's encrypted key store. It is not in the repository or any document. When it expires the app says
+"GitHub refused the token"; Daniel makes a new one (PHONE-FLASH.md, From GitHub).
+
+**Numbering.** Both sessions used Q58/Q59; the merge kept the other session's Q58 to Q62 and renumbered
+this session's to Q63 (phone flash) and Q64 (GitHub builds). Next new question: Q65.
+
+**Open ends, in order.**
+1. PR `ccr-6c3c11f3-0qbuwz` to main once Daniel is happy (CI then builds main too).
+2. The bench checks for the merged work: intro feel, boot guard, ANT+ HR and power, ANT+ zero (Q60 to Q62).
+3. Phone flasher, untested on hardware: cancel part-way and a pulled cable (both should leave ota_1 partly
+   written and the unit still bootable from the last good image only after a fresh flash; flash again).
+4. GitHub's Node 20 deprecation warning on `actions/checkout@v4` and `upload-artifact@v4`: harmless now,
+   bump the action versions when v5 releases are current.
