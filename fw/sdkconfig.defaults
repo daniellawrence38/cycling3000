@@ -25,6 +25,15 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
+# PSRAM clock 80 MHz (was the 40 MHz default; docs/EXTERNAL-REVIEW.md item 18). Unverified on our unit.
+# Octal PSRAM at 80 MHz runs in DDR and needs IDF's MSPI timing tuning, which runs inside the IDF startup
+# code, before app_main (so before the boot guard). It needs no flash setting of ours: the flash stays
+# in DIO (a single-data-rate mode), which needs no tuning at 80 MHz or below, and IDF's static check
+# (mspi_timing_tuning_configs.h) wants the 160 MHz MSPI core clock to be a multiple of the flash clock,
+# which 40 and 80 MHz both are. A failed tuning falls back to its best point with a warning rather than
+# aborting, but a marginal board could still fault early; if the unit ever resets before "CC700
+# firmware starting", delete this line (back to 40 MHz) first.
+CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
 # Bluetooth: NimBLE, phone peripheral plus three central connections: power meter, heart rate and
@@ -63,3 +72,25 @@ CONFIG_LV_USE_LOG=n
 # FatFS on the 4 GB eMMC: long file names are required for .fit.part, .meta.tmp, and settings_a.bin.
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
+
+# FatFS fast seek: a read-only file gets an in-memory cluster link map when it is opened, so a backward
+# or long seek no longer walks the FAT (a 2.4 s seek in a big file measured at about 80 ms by other
+# firmware on this hardware family; unverified here). Cost: FAST_SEEK_BUFFER_SIZE 32-bit words of heap
+# per file open for reading (128 words = 512 bytes, room for about 63 fragments; a more fragmented file
+# logs "fast-seek not activated" and seeks the slow way). hal_fs_esp.c allows 16 open files, so at most
+# 8 KB, normally one or two files. Files opened for writing are unaffected.
+CONFIG_FATFS_USE_FASTSEEK=y
+CONFIG_FATFS_FAST_SEEK_BUFFER_SIZE=128
+
+# Watchdogs (boot_guard.c). The task watchdog used to print a warning and carry on; with panic on, a hung
+# core task, or a starved idle task, resets the unit. 30 s covers the whole of boot; boot_guard.c
+# tightens it to 10 s after the unit has been up for 30 s. Coredump is off (above), so the panic
+# handler prints and reboots, and the RTC boot record says which stage the failed boot was in.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_ESP_INT_WDT=y

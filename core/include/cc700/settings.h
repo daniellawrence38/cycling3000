@@ -58,13 +58,34 @@ int cc_settings_decode(const uint8_t *b, size_t len, cc_settings_t *s, uint32_t 
  * settings record (magic CS, version 2, 39 bytes) is unchanged: firmware from before this record and
  * firmware after it read and write each other's settings files without loss. Record: magic `CP`,
  * version 1, seq u32, max_hr u16 (bpm, 0 = not set), CRC-32 of the preceding bytes (13 bytes). A
- * longer record of version 1 is accepted and its extra bytes ignored, for later fields. */
+ * longer record of version 1 is accepted and its extra bytes ignored, for later fields.
+ *
+ * Theme (daylight display): the first such later field. It is appended after the 13-byte base record,
+ * so the base CRC at offset 9 still covers bytes 0..8 and firmware that predates the theme reads a
+ * new file unchanged (it ignores the tail). The tail is theme u8 at offset 13 and its own CRC-32 of
+ * bytes 0..13 at offset 14 (18 bytes). A 13-byte record, or a tail that fails its CRC or holds
+ * an unknown value, loads as dark, the default. Old firmware that rewrites the file drops the tail,
+ * so the theme falls back to dark; nothing else is lost.
+ *
+ * ANT+ sensors (QUESTIONS Q61): a second tail in the same spirit, after the theme tail: the flag u8 at
+ * offset 18 (0 off, 1 on) and its own CRC-32 of bytes 0..18 at offset 19 (23 bytes written). Firmware
+ * that predates it ignores the tail and reads the rest unchanged. A 13- or 18-byte record, or a tail
+ * that fails its CRC or holds any value but 0 or 1, loads as OFF (the default), and the theme and max HR
+ * are read independently of it. Because its CRC covers bytes 0..18, a damaged THEME tail also reads as
+ * ANT off; that is the safe direction (nothing is switched on by a bad record). Old firmware that
+ * rewrites the file drops the tail, so the setting falls back to off. */
 #define CC_PROFILE_A "config/profile.a"
 #define CC_PROFILE_B "config/profile.b"
-#define CC_PROFILE_LEN 13
+#define CC_PROFILE_BASE_LEN 13 /* magic, version, seq, max_hr, CRC: the record before the theme existed */
+#define CC_PROFILE_THEME_LEN 18 /* base record plus theme and its CRC: as written before ANT+ */
+#define CC_PROFILE_LEN 23      /* as written: the theme record plus the ANT+ flag and its CRC */
+
+enum { CC_THEME_DARK, CC_THEME_LIGHT, CC_THEME_N };
 
 typedef struct {
     uint16_t max_hr; /* bpm, CC_MAXHR_MIN_BPM..CC_MAXHR_MAX_BPM, or CC_MAXHR_OFF (no heart-rate zones) */
+    uint8_t theme;   /* CC_THEME_DARK (default) or CC_THEME_LIGHT */
+    uint8_t ant_on;  /* ANT+ sensors: 0 off (default), 1 on (QUESTIONS Q61) */
 } cc_profile_t;
 
 void cc_profile_defaults(cc_profile_t *p);
@@ -80,6 +101,12 @@ int cc_max_hr_valid(int32_t v);
 /* ---------------------------------------------------------------- sensor bonds */
 #define CC_MAX_BONDS 4
 #define CC_BOND_NAME 24
+
+/* A bond whose addr_type is CC_BOND_ADDR_ANT is an ANT+ sensor (QUESTIONS Q61), not a BLE one: addr[0] is
+ * the ANT+ device type (11 power, 120 heart rate), addr[1], addr[2] the device number low and high bytes,
+ * addr[3] the transmission type, addr[4..5] zero. BLE address types are 0..3, so the value cannot clash.
+ * The bond file format is unchanged. */
+#define CC_BOND_ADDR_ANT 0xA7
 
 typedef struct {
     uint8_t kind;       /* 1 power, 2 heart rate, 3 smart trainer (QUESTIONS Q57) */

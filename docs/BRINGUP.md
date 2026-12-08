@@ -14,6 +14,12 @@ The stock firmware stays in `ota_0` throughout, untouched. Everything custom goe
   It must be `8ec2dfd530d6dbf2f078d23114c589d88ac0fbd728b926da70c0526e5c7b3ec7`.
 - **Commands that are never used.** `erase-flash`, `erase-region`, `--force`, `espefuse` writes (`burn-*`), `write-flash` to any address other than the one a step names, and `idf.py flash`. eFuses are never changed.
 - **Opening the serial port.** The handover records that opening the port can reset the unit (USB_UART_CHIP_RESET). That is harmless (it restarts into the stock firmware), but it explains a reset you did not ask for.
+- **WARNING: before restoring stock, the eMMC must still be exactly as it was found.** The unit's separate 4 GB storage (the stock firmware's `/sdcard`) holds one FAT volume and no partition table. Two external projects report that the stock firmware mounts `/sdcard` with `format_if_mount_failed` set, and that if FatFs finds no FAT volume the mount helper runs `f_fdisk` and then `f_mkfs` over the **whole** card, destroying everything on it. So:
+  - Never reformat, repartition or write a partition table to the eMMC, with our tools or any other.
+  - Before any restore to stock, confirm the card still shows the single FAT volume with no partition table (about 7.73 million sectors).
+  - Our firmware mounts it with `format_if_mount_failed = false` (`fw/main/hal_fs_esp.c`), so it cannot cause this itself.
+  - Sources, both **from a C606, unverified on our unit**: patrikduksin/cycling `devices/c606/research/storage.md` (static analysis of stock release 1.956; that project never ran the path on hardware) and HighwayStar/c606-oss `docs/HARDWARE.md` ("format_if_mount_failed = true in the vendor code"). The same c606-oss file describes a CC700 Pro's eMMC as "one FAT volume without a partition table" (3.6 GB, `MT3204`); 7,733,248 sectors is the Rust project's C606 card count.
+- **Hard reset, if the unit hangs.** From HighwayStar/c606-oss (`docs/HARDWARE.md`, "Hardware reset"; also `docs/USER_GUIDE.md`, `docs/FLASHING.md`), found empirically on a C606 and **unverified on our unit**: holding **all three buttons** for a few seconds makes the nRF reset or power-cycle the ESP32 (a real power-on reset that clears the RTC registers). Treat it as a recovery fact to test, not a step: if you try it, tell me what happened. It is also reported to be the only way to un-wedge the nRF's ANT stack (`NRF-PROTOCOL.md`, "ANT+ through the nRF").
 - **Repository tools.** These run on files only, never on the unit:
   - `tools/fw/backup_report.py` reports on the backup.
   - `tools/fw/otadata.py` extracts, inspects and prepares `otadata`. It does the same calculation as ESP-IDF's `otatool.py` and is covered by tests.
@@ -172,6 +178,8 @@ Nothing is connected for 3a.
    python -m esptool --chip esp32s3 --port COM3 --before no-reset --after no-reset write-flash 0xd000 otadata-now.bin
    ```
 3. Power-cycle. The stock firmware starts from the untouched `ota_0`.
+
+This restores flash only. Before relying on it, check the warning under "Before any step": if anything has changed the eMMC's volume layout, the stock firmware can format the card on its next start.
 
 If even that fails, the full restore in the handover ("Recovery procedure") writes the whole backup back.
 

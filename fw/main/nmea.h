@@ -14,6 +14,10 @@
 
 #include "hal_gnss.h"
 
+/* Longest sentence kept, '$' included (127 bytes plus the NUL). A longer one, such as the AG3352Q's
+ * $PAIRSAT lines of 500+ bytes, is discarded whole by fw_nmea_feed_byte: it is never parsed from its
+ * truncated head, and the next '$' (or CR/LF) resynchronises the parser, so the sentence that follows
+ * is unaffected. Tested in core/tests/test_nmea.c. */
 #define FW_NMEA_MAX_LINE 128
 
 typedef struct {

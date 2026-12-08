@@ -359,6 +359,10 @@ Anything not in this table is not to be transmitted without asking again. In par
 slave-mode reply says the nRF is in its bootloader, the vendor starts an nRF firmware upgrade; ours
 must do nothing of the kind, only log it.
 
+**Extended 7 December 2026 (Q61):** Daniel approved ANT+ sensors, behind a setting that defaults to Off. The
+table is extended by four frames (ANT open channel, close channel, scan, scan stop), sent only while that
+setting is On; with it Off the firmware transmits exactly what this table lists. `hal/hal_nrf.h` lists them.
+
 ### Q37 · bring-up · open
 Question: `fw/main/hal_touch_esp.c` reproduces the vendor's CST3240 sequence byte for byte, but
 differs from it in two places. The vendor passes `-1` as the I2C timeout, i.e. wait forever; and it
@@ -813,7 +817,105 @@ Default used: as built. Not verified on hardware: never run against the Volt fro
 Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
 Answer:
 
-### Q58 · updating the firmware from the phone (Daniel's request) · open
+### Q58 · a light (daylight) theme (Daniel's request) · open
+Question: After the review of related projects (`docs/EXTERNAL-REVIEW.md`), Daniel asked on 7 December 2026 for a light mode. The mockups are dark only, so the light palette was chosen without him.
+- **Setting.** Settings gains a seventh row, Theme (Dark / Light, "Light reads best in sun"). Dark stays the default.
+- **Storage.** The 39-byte settings record (brief 5.9) is unchanged. The theme is a tail on the rider profile record (`config/profile.*`): theme byte at offset 13 and its own CRC at 14, 18 bytes in all. Old firmware reads the new file and ignores the tail; a 13-byte or damaged record loads as dark.
+- **Palette.** One table (`ui/src/ui_theme.c`) maps each dark colour to a light one: white background, near-black text, zone and alert colours darkened until every text pair passes 4.5:1. `tools/tests/test_theme_contrast.py` checks every pair. Z4 yellow becomes an olive, since true yellow on white cannot pass.
+- **Not done.** Automatic switching at sunrise and sunset (IDEAS I17), and the Android app (it does not show or set the theme).
+Default used: Dark as the default; Light by hand. Needs Daniel: a look in sunlight on the unit, and whether olive is acceptable for Z4.
+Answer:
+
+### Q59 · findings from other projects that need the unit (external review) · open
+Question: These are built and switched on, but are unverified on our unit (`docs/EXTERNAL-REVIEW.md`, PROGRESS 7 December). What to check when the unit is back:
+1. **Boot guard.** The task watchdog now resets the unit after 30 s hung in boot and 10 s once running. Three crash or watchdog resets in a row give a safe boot that skips storage or Bluetooth, whichever the last crash was in. A deliberate reset, such as flashing over USB, never counts. Check the serial log shows `reset reason` and `stage:` lines, and that normal use never trips it.
+2. **eMMC 40 MHz**, falling back to 20 MHz. Check the log line `eMMC mounted with a 40000 kHz limit` and that rides still save.
+3. **PSRAM 80 MHz.** If the unit resets before `CC700 firmware starting`, delete `CONFIG_SPIRAM_SPEED_80M` first.
+4. **ST7789 vendor init**, in a separate image (`make fw-lcdvendor`). Default off, because the bytes come from vendor V1.712 and ours is V1.710. Flash it, compare text sharpness against `build/fw/app.bin`, and keep whichever looks better.
+5. **XDS AD350 power meter.** It has never met a real one. Pair it from Add sensor and look for `power meter (xds)` lines.
+Default used: 1, 2, 3 and 5 on in the normal build; 4 off.
+Answer:
+
+### Q60 · a power-on intro animation (Daniel's request) · answered 7 December 2026
+Question: Daniel asked on 7 December 2026 for an animation at switch-on, "like the James Bond opening, but bike themed". Copying the film's gun-barrel sequence is not ours to do, so this is an original sequence in the same spirit. It runs about 3.9 s (`ui/src/ui_intro.c`):
+1. A spoked wheel rolls in along a road line.
+2. It grows into a chainring that frames the screen like an aperture.
+3. A rider sprints across inside it while the light behind them climbs the seven power zones.
+4. The ring spins out onto the CYCLING 3000 wordmark with the zone bar.
+5. It fades to Ready.
+
+Choices made without him:
+- Any button or tap skips it, and that press does nothing else.
+- It plays on every switch-on and after flashing.
+- It does not play after a crash or watchdog reset, a brown-out, or in safe boot, so the unit comes straight back.
+- It is always black, whatever the theme.
+- There is no setting to turn it off.
+
+`make intro` renders it frame by frame and writes `ui/out/intro.gif`.
+Default used: as above. Needs Daniel:
+- whether he likes it;
+- whether 3.9 s is too long;
+- whether he wants an Off setting;
+- how smooth it is on the unit. Each frame redraws the whole screen, so the unit may drop frames. The timing holds either way, because each frame is drawn from the elapsed time.
+Answer: Daniel, 7 December 2026: "Looks good to me." Kept as built: 3.9 s, no Off setting. Still to see on the unit: smoothness.
+
+### Q61 · ANT+ heart rate and power sensors through the nRF, behind a setting (Daniel's approval) · open
+Question: Daniel approved on 7 December 2026 that ANT+ is in scope, built behind a setting that defaults to Off (it was out of v1 scope; IDEAS I14, rule 4; this reopens it by his decision, not by ours). It is written clean-room from `docs/NRF-PROTOCOL.md` ("ANT+ through the nRF") and the public ANT+ device profiles. None of the other projects' source was read. Every frame and page layout below is Unverified on our unit.
+
+What was built:
+- **Setting.** Settings has a new row, "ANT+ sensors", Off or On, default Off. It lives in the rider profile record as a second tail after the theme (flag at byte 18, its own CRC-32 at 19 to 22, 23 bytes). The settings record is unchanged. Older firmware reads the new file. A 13- or 18-byte record loads with ANT off, and a damaged tail loads as off without losing max HR or the theme. (The tail's CRC covers bytes 0 to 18, so a damaged theme tail also reads as ANT off, which is the safe direction.)
+- **Frames** (`fw/main/nrf_proto.c`, each pinned whole in `core/tests/test_nrf_proto.c`): open channel (kind 2, id 1, `17 <devtype> <numLo> <numHi> <trans> 00 19 00`), close channel (`17 <devtype> 00 00 00 01 00 00`), scan and scan stop (kind 2, id 16, `E1 02 00 <T> 00 FF 00 00`, T = 30 s or 0), and parsers for the channel status (kind 4, id 1), the scan result (kind 4, id 16, `F3 03 ...`) and the data page (kind 4, id = device type).
+- **Pages** (`fw/main/ant_pages.c`): heart rate (type 120, computed HR in byte 7, beat time and count, toggle bit ignored) and bicycle power (type 11): page 0x10 (event count, pedal balance, cadence, accumulated and instantaneous power) and page 0x12 (crank torque, power = 128 pi x change in torque / change in period). A repeated event count is no new data. The event count and the 16-bit accumulators wrap correctly.
+- **Manager** (`fw/main/ant_mgr.c`, pure logic, with `ant_esp.c` as the glue in the nRF task, so the UART keeps one owner and every ANT frame goes through the same transmit lock and 115200 and power-off rules). Decoded values reach the core by the same entry points the BLE sensors use (`cc_on_hr_sample`, `cc_on_power_sample`); a power meter's cadence goes through the XDS meter's synthetic crank counter.
+- **Pairing.** Add sensor lists ANT+ results after the BLE ones while the setting is On, as "ANT+ power 54321" and "ANT+ HR 12345". An ANT+ sensor is stored as bond kind 1 or 2 with `addr_type` 0xA7 and the address bytes device type, number low, number high, transmission type. The bond file format is unchanged. One bond per kind means the same meter cannot be recorded twice: a kind that is already saved, over either radio, is not offered, and saving replaces whatever was there. The BLE half never connects an ANT+ bond, and the ANT+ half ignores BLE bonds. With the setting Off an ANT+ bond is kept, not used, and Sensors shows it as "ANT+ off". A new ANT+ sensor is saved with its first data and dropped if none comes in 60 s.
+
+Rules the manager follows (the pitfalls in NRF-PROTOCOL.md):
+1. **Off sends nothing.** With the setting Off no ANT frame is ever built or sent, and received ANT frames are ignored. A host test runs 24 simulated hours with ANT bonds present, the link running and the nRF talking, and sees zero frames. Turning it Off at run time closes the channels this boot opened, once each, then silence.
+2. **Nothing until the handshake is RUNNING and 8 s after our last power-on command** (or after boot, if none was sent, because the nRF was already on). No close at boot: a close is sent only for a channel this boot opened (forgotten or replaced sensor, setting Off, or making way for a scan).
+3. **Status 4 is not a disconnect.** "Lost" is 5 s without data pages; status 5 (search timeout) or 35 s after an open with no sign of life makes the channel reopen after 30 s (120 s after three failures in a row), never sooner and never with a close first.
+4. **Open once at boot, tolerate early data.** A bonded sensor is opened once, 8 s after the power-on command. Data that arrives earlier is used only if the channel status already names our sensor (device number low byte and transmission type); otherwise it might be another sensor of that type that the nRF kept across a reset.
+5. **Match by device type.** The device number's high byte is truncated in status events, so it is compared on the low byte. One sensor per type.
+6. **Acknowledgements prove nothing.** State changes on data, status 3 and 5, and time.
+7. **Scan only while Add sensor is open and the setting is On.** The scan runs 30 s, restarts if Add sensor is still open, and stops (T = 0) on leaving. Choice: the channels this boot opened are closed before the scan and reopened after it has ended (or 2 s), because NRF-PROTOCOL.md pitfall 8 says scanning needs the live channels closed first and the vendor's re-pairing flow is close, scan, stop, open. One of the MIT project's notes says this might not be a real requirement (the scan may use its own channels), so closing first is the cautious reading and costs a gap in the data while Add sensor is open.
+8. **Coasting.** A power meter repeats its last page while the rider is not pedalling. After 2 s with no new event count the manager reports 0 W and 0 rpm once a second, which is what a BLE meter reports, so the core does not show a stale power.
+
+Choices made without him:
+- Scan result form: the 8-byte payload `F3 03 <type> <numLo> <numHi> <trans> <rssi> <flag>` (c606-oss's 9-byte form cannot be a payload).
+- The open timeout is written as the 16-bit value 25 (seconds); a wildcard device number (0) is never opened.
+- Only types 11 and 120 are used. Speed and cadence sensors (121, 122, 123) are parsed as data frames but not decoded: the core has no input for a separate cadence or wheel sensor, and bonds only know power and heart rate. Power page 0x11 (wheel torque) needs a wheel speed the core does not have, and 0x20 (crank torque frequency) needs per-meter calibration, so both are ignored. No transmit page (calibration, Di2 request) is sent.
+- A power meter that sends both 0x10 and 0x12 is read from 0x10; 0x12 is used only while 0x10 has been quiet for 5 s.
+- ANT+ licensing: ANT+ device profiles are used under ANT's terms for personal use. An ANT+ adopter licence matters only for a commercial product. This unit is a personal build, so nothing is claimed about certification or compliance.
+
+Default used: Off. Needs Daniel on the unit (nothing here has touched hardware):
+1. Settings, turn "ANT+ sensors" On. Watch the log for `ant` lines: `ANT+ sensors setting On`, then about 8 s after boot (or after turning it On) `send open ...`.
+2. Sensors, Add sensor: the GEOID PM500 should appear as "ANT+ power NNNNN" and an HR strap as "ANT+ HR NNNNN", with `scan running` in the log. Pair each. The log should show `channel status 3`, then `live`, and the readings should reach the Main page. Check that the PM500's watts and cadence match the BLE reading, and that the HR matches the strap.
+3. Check the traps: reboot the unit with the sensors on (it should open once, with no `send close` at boot and no loss of data), put the strap down and wake it (status 4 repeats are fine; a `lost` then `live` line, no hammering), and turn the setting Off (one `send close` per opened channel, then silence, Sensors shows "ANT+ off").
+4. With the setting Off, confirm nothing changes from the last firmware: no `ant` frames sent (the status log says `0 frame(s) sent`) and BLE sensors behave as before.
+5. If a power meter turns out to send only page 0x12, 0x11 or 0x20, say so: the log will show pages accepted with no watts, and the page number is the next thing to capture.
+6. If ANT stops working until the three-button reset (pitfall 2 or 3), note exactly what was done before: that is the failure the 8 s rule and the no-close-at-boot rule exist to prevent.
+Answer:
+
+### Q62 · Zero offset (calibration) for ANT+ power meters (Daniel's request) · open
+Question: on 7 December 2026 Daniel asked, "Can you add a calibration reset for the power metre?" (the Power meter screen already zeroed a Bluetooth meter, brief 5.11; an ANT+ meter showed UNSUPPORTED). Approved by that request: **one new transmit frame**, the ANT+ manual zero request, sent only on the rider's CALIBRATE ZERO press. It is the only ANT+ transmit page this firmware sends. NRF-PROTOCOL.md ("The messages") says the vendor firmware sends exactly this page for power-meter calibration; it was never seen on our unit (Unverified).
+
+What was built:
+- **The frame** (`fw_nrf_build_ant_calibrate`, pinned whole in `core/tests/test_nrf_proto.c`): kind 2, id 11 (the device type), payload `01 AA FF FF FF FF FF FF`, which is ANT+ Bicycle Power page 0x01 (calibration), calibration ID 0xAA ("general calibration request", the manual zero). Whole frame: `a5 0c 6f f1 02 0b 01 aa ff ff ff ff ff ff 8c 34`. `hal_nrf_ant_send` now lets through the old ANT frames and exactly this one (`fw_nrf_is_ant_tx_frame`, tested: any other byte, id, kind or page is refused).
+- **When it is sent.** The ANT+ setting is On, the bonded power meter's channel is receiving data, no scan is open or running, and the rider pressed CALIBRATE ZERO. One frame per press (`ant_mgr_calibrate`); a send the glue refuses is retried, and dropped after 8 s. With the setting Off nothing changes: the request is refused and nothing is built.
+- **The answer** is an incoming page 0x01 from device type 11 (`ant_cal_decode`): calibration ID 0xAC is success (bytes 6 and 7 are the signed offset, little endian, logged and never shown; byte 2 is the auto-zero status), 0xAF is "calibration failed". Other IDs (0x12 auto-zero support, 0xBB and 0xBD custom, 0x10 CTF) are ignored. Page 0x01 is never read as power data. The nRF's transmit acknowledgement is always positive (NRF-PROTOCOL.md pitfall 7) and is never read: only an 0xAC page within the 10 s timeout is success; 0xAF is failure; silence is failure (the existing timeout).
+- **State** (`core/src/calib.c`): `cc_calibration_meter_ant(connected)` marks an ANT+ meter supported (the profile requires sensors to accept the request; a meter that cannot answers 0xAF, which shows FAILED), `cc_calibration_take_request_ant()` tells the firmware the pending request is for ANT+, `cc_calibration_ant_response()` takes the answer. The Bluetooth path is unchanged and its tests pass untouched; the two transports do not answer each other. `sensors.c` reports the ANT+ meter to calib on receiving and on loss (or the setting going Off), and the Bluetooth connect event resets it to Bluetooth.
+- **UI.** The Power meter screen works the same for either meter. UNSUPPORTED now reads "This meter cannot be zeroed from the unit." (it also covers the XDS meter, which has no calibration). Simulator: `PowerMeter ant_done` and `ant_unsupported`.
+
+Choice made without him: a connected ANT+ meter is assumed able to zero; there is no ANT+ way to ask first that this firmware uses (the auto-zero-support page 0x12 is ignored). A meter that cannot answers 0xAF or nothing, and the screen shows FAILED.
+
+Default used: as above, ANT+ stays Off by default, so nothing is sent until Daniel turns it On.
+Needs Daniel on the unit (nothing here touched hardware):
+1. ANT+ sensors On, the PM500 paired over ANT+ (Q61), the bike upright with the cranks still and unloaded.
+2. Power meter, CALIBRATE ZERO. Expect IN PROGRESS, then ZERO SET within a few seconds, and in the log `send power meter manual zero request`, then `calibration success (0xAC), offset <n>`. Power should read about 0 W when still.
+3. If it shows FAILED: the log says whether an 0xAF page came (the meter refused) or nothing did (the frame did not reach it, or the meter answers another page). Note any page 0x01 bytes in that case; that is the next thing to capture.
+4. Also try the same over Bluetooth (ANT+ Off or a BLE-bonded meter): the flow is unchanged and should still give ZERO SET.
+5. With the setting Off, confirm nothing is sent (the status log says `0 frame(s) sent`).
+
+### Q63 · updating the firmware from the phone (Daniel's request) · open
 Question: Daniel asked on 7 December 2026 for firmware updates from his Android phone. Over-the-air updates were out of scope for v1 (START-HERE rule 4). How should the phone do it?
 Options: (a) BLE over-the-air update: the firmware receives an image and writes it to flash; (b) USB-OTG: the phone is the USB host and talks to the ESP32-S3 ROM bootloader through the unit's USB-Serial/JTAG port, as esptool does from the PC.
 Default used: (b). Built in `android/sync/.../flash/` (pure Kotlin, tested against a simulated ROM) and `android/app/.../usb/` plus a Firmware section on the Unit tab; see `docs/PHONE-FLASH.md`. It writes ota_1 only and never otadata, so it is the same envelope as `tools\fw\flash_app.ps1` up to the verify step; switching otadata and going back to stock stay PC jobs.
@@ -822,7 +924,7 @@ Not verified: nothing has run on the unit; `:app` has not been compiled (no Andr
 Why it matters: first code in the repository that writes to the unit's flash, even though the unit's own firmware still cannot.
 Answer:
 
-### Q59 · the phone pulls firmware builds from GitHub (Daniel's request) · open
+### Q64 · the phone pulls firmware builds from GitHub (Daniel's request) · open
 Question: Daniel wants the app to fetch the latest firmware build and flash it, instead of copying `app.bin` to the phone by hand. How does the phone get the build, given the repository is private?
 Options: (a) a fine-grained GitHub token held on the phone, used to list and download the Actions artifact `cc700-fw`; (b) publish builds somewhere public or on a server of Daniel's; (c) keep copying by hand.
 Default used: (a). `GitHubBuilds` (`android/sync/.../flash/`) lists the artifacts of `daniellawrence38/cycling3000` and downloads one; the Firmware section shows the latest five. Scope: a fine-grained token limited to the one repository with Actions: read only, and nothing else. It is stored like the Intervals.icu key (Tink AEAD under an Android Keystore key, own slot `GITHUB`), shown only as set or not set, never logged or put in a message, and never written to the repository, a document or a test (tests use fake strings and a mock server). It is sent only to api.github.com; the redirect to GitHub's storage host is followed without it. A build is used only if its recorded sha matches GitHub's, the image passes the usual checks, and its version stamp starts with the build's short sha.

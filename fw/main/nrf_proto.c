@@ -3,6 +3,8 @@
  * from the 4 November 2026 capture. docs/NRF-PROTOCOL.md has the evidence for every byte. */
 #include "nrf_proto.h"
 
+#include <string.h>
+
 uint16_t fw_nrf_crc16(const uint8_t *p, size_t n)
 {
     uint16_t crc = 0;
@@ -164,8 +166,10 @@ static int hs_send(fw_nrf_hs_t *hs, uint32_t now_ms, int what)
     hs->last_tx_ms = now_ms;
     if (what == FW_NRF_HS_TX_QUERY)
         hs->queries++;
-    else if (what == FW_NRF_HS_TX_POWER_ON)
+    else if (what == FW_NRF_HS_TX_POWER_ON) {
         hs->power_ons++;
+        hs->power_on_last_ms = now_ms;
+    }
     else if (what == FW_NRF_HS_TX_GNSS_ON)
         hs->gnss_on = 1;
     return what;
@@ -522,4 +526,91 @@ int fw_nrf_keys_tick(fw_nrf_keys_t *k, uint32_t now_ms, fw_nrf_edge_t out[FW_NRF
         }
     }
     return n;
+}
+
+/* ---------------------------------------------------------------- ANT+ (Q61) */
+int fw_ant_devtype_known(uint8_t t)
+{
+    return t == FW_ANT_DEV_POWER || t == FW_ANT_DEV_HR || t == FW_ANT_DEV_SC || t == FW_ANT_DEV_CAD ||
+           t == FW_ANT_DEV_SPD;
+}
+
+int fw_nrf_build_ant_open(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t devtype, uint16_t num, uint8_t trans,
+                          uint16_t timeout_s)
+{
+    if ((devtype != FW_ANT_DEV_POWER && devtype != FW_ANT_DEV_HR) || num == 0 || timeout_s == 0)
+        return -1;
+    const uint8_t payload[8] = {0x17, devtype, (uint8_t)(num & 0xFF), (uint8_t)(num >> 8), trans, 0x00,
+                                (uint8_t)(timeout_s & 0xFF), (uint8_t)(timeout_s >> 8)};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_ID_CHANNEL, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_build_ant_close(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint8_t devtype)
+{
+    if (devtype != FW_ANT_DEV_POWER && devtype != FW_ANT_DEV_HR)
+        return -1;
+    const uint8_t payload[8] = {0x17, devtype, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_ID_CHANNEL, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_build_ant_scan(uint8_t out[FW_NRF_CMD_FRAME_LEN], uint16_t seconds)
+{
+    if (seconds > FW_ANT_SCAN_MAX_S)
+        return -1;
+    const uint8_t payload[8] = {0xE1, 0x02, 0x00, (uint8_t)(seconds & 0xFF), (uint8_t)(seconds >> 8), 0xFF, 0x00,
+                                0x00};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_ID_SCAN, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_build_ant_calibrate(uint8_t out[FW_NRF_CMD_FRAME_LEN])
+{
+    const uint8_t payload[8] = {0x01, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    return fw_nrf_build_frame(FW_NRF_KIND_CMD, FW_ANT_DEV_POWER, payload, sizeof payload, out,
+                              FW_NRF_CMD_FRAME_LEN);
+}
+
+int fw_nrf_is_ant_tx_frame(const uint8_t frame[FW_NRF_CMD_FRAME_LEN])
+{
+    static const uint8_t CAL[8] = {0x01, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    if (frame[0] != FW_NRF_SYNC || frame[2] != FW_NRF_SYNC2 || frame[4] != FW_NRF_KIND_CMD)
+        return 0;
+    if ((frame[5] == FW_ANT_ID_CHANNEL && frame[6] == 0x17) || (frame[5] == FW_ANT_ID_SCAN && frame[6] == 0xE1))
+        return 1;
+    return frame[5] == FW_ANT_DEV_POWER && memcmp(frame + 6, CAL, sizeof CAL) == 0;
+}
+
+int fw_nrf_parse_ant_status(const fw_nrf_frame_t *f, fw_ant_status_t *out)
+{
+    if (!f || f->kind != FW_NRF_KIND_STREAM || f->id != FW_ANT_ID_CHANNEL || f->plen < 8 || f->payload[0] != 0x17)
+        return -1;
+    out->devtype = f->payload[1];
+    out->num = (uint16_t)(f->payload[2] | (f->payload[3] << 8));
+    out->trans = f->payload[4];
+    out->status = f->payload[5];
+    return 0;
+}
+
+int fw_nrf_parse_ant_scan(const fw_nrf_frame_t *f, fw_ant_scan_t *out)
+{
+    if (!f || f->kind != FW_NRF_KIND_STREAM || f->id != FW_ANT_ID_SCAN || f->plen < 8 || f->payload[0] != 0xF3 ||
+        f->payload[1] != 0x03)
+        return -1;
+    out->devtype = f->payload[2];
+    out->num = (uint16_t)(f->payload[3] | (f->payload[4] << 8));
+    out->trans = f->payload[5];
+    out->rssi = (int8_t)f->payload[6];
+    out->flag = f->payload[7];
+    return 0;
+}
+
+int fw_nrf_parse_ant_data(const fw_nrf_frame_t *f, const uint8_t **page)
+{
+    if (!f || f->kind != FW_NRF_KIND_STREAM || !fw_ant_devtype_known(f->id) || f->plen != 8)
+        return -1;
+    if (page)
+        *page = f->payload;
+    return f->id;
 }

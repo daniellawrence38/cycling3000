@@ -2,6 +2,7 @@
  *
  *   ccsim --shot Board:scenario --out file.png    render one scenario to PNG (headless)
  *   ccsim --shots DIR                             render every scenario to DIR/Board__scenario.png
+ *   ccsim --intro DIR                             render the power-on intro, 25 frames a second, to DIR/intro_NNN.png
  *   ccsim --lint [--exceptions FILE]              layout lint over every scenario (brief 6.5)
  *   ccsim --walk DIR                              scripted ride walk (WP4 acceptance), screenshots in DIR
  *   ccsim [--root DIR] [--script FILE.csv] [--scale 2]   interactive window (SDL builds only):
@@ -94,6 +95,7 @@ static const ui_scenario_t *find(const char *spec)
 
 int main(int argc, char **argv)
 {
+    const char *intro = NULL;
     const char *shot = NULL, *out = NULL, *shots = NULL, *exc = NULL, *walk = NULL, *root = NULL, *script = NULL;
     int lint = 0, scale = 2, perf = 0;
     for (int i = 1; i < argc; i++) {
@@ -101,6 +103,7 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--shot") && v) { shot = v; i++; }
         else if (!strcmp(a, "--out") && v) { out = v; i++; }
         else if (!strcmp(a, "--shots") && v) { shots = v; i++; }
+        else if (!strcmp(a, "--intro") && v) { intro = v; i++; }
         else if (!strcmp(a, "--lint")) lint = 1;
         else if (!strcmp(a, "--exceptions") && v) { exc = v; i++; }
         else if (!strcmp(a, "--walk") && v) { walk = v; i++; }
@@ -109,6 +112,25 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--scale") && v) { scale = atoi(v); i++; }
         else if (!strcmp(a, "--perf")) perf = 1;
         else { fprintf(stderr, "ccsim: unknown argument %s\n", a); return 2; }
+    }
+    if (intro) {
+        sim_headless_init();
+        mkdir(intro, 0755);
+        int n = 0;
+        for (uint32_t t = 0; t < ui_intro_length_ms(); t += 40) {
+            lv_obj_t *scr = lv_obj_create(NULL);
+            lv_obj_t *f = ui_intro_frame(scr, t);
+            if (t >= 3500u) lv_obj_set_style_opa(f, (lv_opa_t)(255u - 255u * (t - 3500u) / 400u), 0);
+            lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
+            lv_screen_load(scr);
+            sim_render_now();
+            char p[512];
+            snprintf(p, sizeof p, "%s/intro_%03d.png", intro, n++);
+            if (sim_write_png(p)) { fprintf(stderr, "ccsim: cannot write %s\n", p); return 1; }
+            lv_obj_delete(scr);
+        }
+        printf("%d intro frames rendered to %s\n", n, intro);
+        return 0;
     }
     if (shot || shots || lint || walk) {
         sim_headless_init();

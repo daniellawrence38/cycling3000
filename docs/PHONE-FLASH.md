@@ -1,6 +1,6 @@
 # Flashing the custom firmware from the phone
 
-Added 7 December 2026 (Q58). Written, unit-tested against a simulated ROM bootloader, **not run on the unit and not compiled into the app here** (no Android SDK in this environment).
+Added 7 December 2026 (Q63). Written, unit-tested against a simulated ROM bootloader, **not run on the unit and not compiled into the app here** (no Android SDK in this environment).
 
 ## What it does
 
@@ -44,7 +44,7 @@ If a flash fails or is stopped part-way, ota_1 may be partly written. That is ha
 
 ## Why USB and not Bluetooth
 
-See Q58. A BLE update would write over stock ota_0 and put flash-write code in the firmware, breaking Q29's guarantee that the firmware cannot modify flash.
+See Q63. A BLE update would write over stock ota_0 and put flash-write code in the firmware, breaking Q29's guarantee that the firmware cannot modify flash.
 
 ## Not verified
 

@@ -71,7 +71,7 @@ static void wprof_draw(lv_event_t *e)
     if ((float)maxp / 10.0f * scale > 80.0f) scale = 80.0f / ((float)maxp / 10.0f);
     lv_draw_line_dsc_t ld;
     lv_draw_line_dsc_init(&ld);
-    ld.color = lv_color_hex(C_DOT);
+    ld.color = ui_col(C_DOT);
     ld.width = 1;
     ld.dash_width = 3;
     ld.dash_gap = 3;
@@ -88,7 +88,7 @@ static void wprof_draw(lv_event_t *e)
         float x1 = a.x1 + 224.0f * (float)t / (float)w->total_secs;
         int pa = s->ramp ? s->p0 : (s->p0 + s->p1) / 2, pb = s->ramp ? s->p1 : pa;
         int pm = (pa + pb) / 2;
-        td.color = lv_color_hex(cc_zone_rgb[cc_zone_of_p10(pm)]);
+        td.color = ui_col(cc_zone_rgb[cc_zone_of_p10(pm)]);
         float ya = a.y1 + pct_y(pa, scale), yb = a.y1 + pct_y(pb, scale), yz = (float)a.y1 + 84;
         td.p[0].x = x0; td.p[0].y = ya; td.p[1].x = x1; td.p[1].y = yb; td.p[2].x = x1; td.p[2].y = yz;
         lv_draw_triangle(layer, &td);
@@ -97,7 +97,7 @@ static void wprof_draw(lv_event_t *e)
         if (i > 0) { /* the dark stroke between bars */
             lv_draw_line_dsc_t sd;
             lv_draw_line_dsc_init(&sd);
-            sd.color = lv_color_hex(C_BG);
+            sd.color = ui_col(C_BG);
             sd.width = 1;
             sd.p1.x = sd.p2.x = x0;
             sd.p1.y = ya; sd.p2.y = yz;
@@ -238,6 +238,27 @@ void scr_menu(lv_obj_t *r, const ui_model_t *m)
     ui_footer(r, "BACK", FOOT_BACK, "OPEN", FOOT_PLAIN);
 }
 
+/* ANT+ sensors (QUESTIONS Q61): the firmware saves them with a name that starts "ANT+" ("ANT+ power",
+   "ANT+ HR") and the device number as the id, because the hooks pass only those two strings. A BLE sensor is
+   shown "NAME ···7C2E"; an ANT+ one "ANT+ HR 12345". */
+static int is_ant_name(const char *name) { return strncmp(name, "ANT+", 4) == 0; }
+
+static void ident(char *out, size_t cap, const char *name, const char *id4)
+{
+    if (is_ant_name(name))
+        snprintf(out, cap, "%s %s", name, id4);
+    else
+        snprintf(out, cap, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s", name, id4);
+}
+
+/* The state words of a saved sensor: an ANT+ sensor with the setting Off is kept but not used. */
+static const char *sens_state_word(const ui_model_t *m, const char *name, int ok)
+{
+    if (is_ant_name(name) && !m->v.ant_on)
+        return "ANT+ off";
+    return ok ? "Connected" : "Searching\xE2\x80\xA6";
+}
+
 /* ------------------------------------------------------------------ 9 Sensors */
 void scr_sensors(lv_obj_t *r, const ui_model_t *m)
 {
@@ -247,14 +268,19 @@ void scr_sensors(lv_obj_t *r, const ui_model_t *m)
     ui_header36(r, 22, "Sensors", "");
     int y = LIST_Y, i = 0;
     if (m->pm_paired) {
-        const char *st = v->power_state == CC_SENS_OK ? "Connected" : "Searching\xE2\x80\xA6";
-        snprintf(t, sizeof t, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 %s", m->pm_name, m->pm_id4, st);
+        const char *st = sens_state_word(m, m->pm_name, v->power_state == CC_SENS_OK);
+        char id[40];
+        ident(id, sizeof id, m->pm_name, m->pm_id4);
+        snprintf(t, sizeof t, "%s \xC2\xB7 %s", id, st);
         ui_chev(ui_row46_sub(r, y, "Power meter", t, m->focus == i, C_TEXT, v->power_state == CC_SENS_OK ? C_MUTED : C_YELLOW));
         y += 46; i++;
     }
     if (m->hr_paired) {
-        const char *st = v->hr_state == CC_SENS_OK ? "Connected" : "Searching\xE2\x80\xA6";
-        snprintf(t, sizeof t, "\xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 %s", m->hr_id4, st);
+        const char *st = sens_state_word(m, m->hr_name, v->hr_state == CC_SENS_OK);
+        if (is_ant_name(m->hr_name))
+            snprintf(t, sizeof t, "%s %s \xC2\xB7 %s", m->hr_name, m->hr_id4, st);
+        else
+            snprintf(t, sizeof t, "\xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 %s", m->hr_id4, st);
         ui_chev(ui_row46_sub(r, y, "Heart rate", t, m->focus == i, C_TEXT, v->hr_state == CC_SENS_OK ? C_MUTED : C_YELLOW));
         y += 46; i++;
     }
@@ -274,7 +300,8 @@ void scr_sensors(lv_obj_t *r, const ui_model_t *m)
     }
     if (y + 10 + 32 <= 282) /* no room under four rows */
         ui_text(r, 11, y + 10, 218, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
-                "Bluetooth sensors only. Paired sensors reconnect automatically when they wake.");
+                v->ant_on ? "Bluetooth and ANT+. Paired sensors reconnect automatically when they wake."
+                          : "Bluetooth sensors only. Paired sensors reconnect automatically when they wake.");
     ui_footer(r, "BACK", FOOT_BACK, "OPEN", FOOT_PLAIN);
 }
 
@@ -290,10 +317,14 @@ void scr_add_sensor(lv_obj_t *r, const ui_model_t *m)
     }
     ui_text(r, 8, 96, 224, 18, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_LEFT, 0,
             "Turn the crank to wake the power meter, then select it.");
-    ui_text(r, 8, 132, 0, 14, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, "Bluetooth sensors only.");
+    ui_text(r, 8, 132, 0, 14, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
+            m->v.ant_on ? "Bluetooth and ANT+ sensors." : "Bluetooth sensors only.");
     ui_hline(r, 0, 149, 240, C_DIV);
     for (int i = 0; i < m->n_scan && i < 3; i++) {
-        snprintf(t, sizeof t, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s", m->scan[i].name, m->scan[i].id4);
+        if (m->scan[i].addr_type == CC_BOND_ADDR_ANT)
+            snprintf(t, sizeof t, "%s %s", m->scan[i].name, m->scan[i].id4); /* "ANT+ HR 12345" */
+        else
+            snprintf(t, sizeof t, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s", m->scan[i].name, m->scan[i].id4);
         const char *kind = m->scan[i].kind == 1 ? "Power meter" : m->scan[i].kind == 3 ? "Smart trainer" : "Heart rate";
         lv_obj_t *row = ui_row46(r, 150 + 46 * i, t, kind, m->focus == i, C_TEXT);
         ui_bars(row, 208, 15, m->scan[i].bars);
@@ -315,9 +346,14 @@ void scr_power_meter(lv_obj_t *r, const ui_model_t *m)
     char t[48];
     ui_status(r, m);
     ui_header44(r, 22, "Power meter", &font_b700_18, 1);
-    snprintf(t, sizeof t, "\xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 Bluetooth", m->pm_id4);
+    int ant = is_ant_name(m->pm_name);
+    if (ant)
+        snprintf(t, sizeof t, "%s \xC2\xB7 ANT+", m->pm_id4);
+    else
+        snprintf(t, sizeof t, "\xC2\xB7\xC2\xB7\xC2\xB7%s \xC2\xB7 Bluetooth", m->pm_id4);
     int conn = m->v.power_state == CC_SENS_OK;
-    identity(r, m->pm_name, t, conn ? CHIP_NEUTRAL : CHIP_PENDING, conn ? "CONNECTED" : "SEARCHING");
+    int off = ant && !m->v.ant_on;
+    identity(r, m->pm_name, t, conn ? CHIP_NEUTRAL : CHIP_PENDING, off ? "ANT+ OFF" : conn ? "CONNECTED" : "SEARCHING");
     ui_caps(r, 8, 116, 0, LV_TEXT_ALIGN_LEFT, "LIVE POWER");
     ui_caps(r, 232, 116, 0, LV_TEXT_ALIGN_RIGHT, "CADENCE");
     snprintf(t, sizeof t, conn ? "%d" : "--", m->pm_live_w);
@@ -335,7 +371,7 @@ void scr_power_meter(lv_obj_t *r, const ui_model_t *m)
                                  "Keep the cranks still. This takes a few seconds.",
                                  "Zero offset set. Power should read about 0 W when still.",
                                  "No response. Turn the crank once to wake the meter, then retry.",
-                                 "This meter cannot be zeroed over Bluetooth."};
+                                 "This meter cannot be zeroed from the unit."};
     static const char *btn[] = {"CALIBRATE ZERO", "CALIBRATING\xE2\x80\xA6", "DONE", "RETRY", "CALIBRATE ZERO"};
     static const char *foot[] = {"CALIBRATE", "WAIT", "DONE", "RETRY", ""};
     int c = m->cal;
@@ -368,11 +404,11 @@ void scr_profile(lv_obj_t *r, const ui_model_t *m)
     static const char *st[] = {"\xE2\x88\x92" "5", "\xE2\x88\x92" "1", "+1", "+5"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *b2 = ui_hit(r, 8 + i * 58, 178, 50, 48);
-        lv_obj_set_style_bg_color(b2, lv_color_hex(C_PANEL), 0);
+        lv_obj_set_style_bg_color(b2, ui_col(C_PANEL), 0);
         lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(b2, 10, 0);
         lv_obj_set_style_border_width(b2, 1, 0);
-        lv_obj_set_style_border_color(b2, lv_color_hex(m->focus == i ? C_TEXT : C_BORDER), 0);
+        lv_obj_set_style_border_color(b2, ui_col(m->focus == i ? C_TEXT : C_BORDER), 0);
         ui_text(b2, -1, -1, 50, 48, &font_c700_24, C_TEXT, LV_TEXT_ALIGN_CENTER, 0, st[i]);
     }
     ui_text(r, 8, 238, 224, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
@@ -444,11 +480,11 @@ void scr_max_hr(lv_obj_t *r, const ui_model_t *m)
     static const char *st[] = {"\xE2\x88\x92" "5", "\xE2\x88\x92" "1", "+1", "+5"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *b2 = ui_hit(r, 8 + i * 58, 178, 50, 48);
-        lv_obj_set_style_bg_color(b2, lv_color_hex(C_PANEL), 0);
+        lv_obj_set_style_bg_color(b2, ui_col(C_PANEL), 0);
         lv_obj_set_style_bg_opa(b2, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(b2, 10, 0);
         lv_obj_set_style_border_width(b2, 1, 0);
-        lv_obj_set_style_border_color(b2, lv_color_hex(m->focus == i ? C_TEXT : C_BORDER), 0);
+        lv_obj_set_style_border_color(b2, ui_col(m->focus == i ? C_TEXT : C_BORDER), 0);
         ui_text(b2, -1, -1, 50, 48, &font_c700_24, C_TEXT, LV_TEXT_ALIGN_CENTER, 0, st[i]);
     }
     ui_text(r, 8, 238, 224, 16, &font_b500_12, C_MUTED, LV_TEXT_ALIGN_LEFT, 0,
@@ -515,7 +551,7 @@ static void rprof_draw(lv_event_t *e)
         for (int c = 0; c < m->detail_n_climbs; c++)
             if (d >= (float)m->detail_climbs[c].start_m && d <= (float)(m->detail_climbs[c].start_m + m->detail_climbs[c].len_m))
                 climb = 1;
-        rd.bg_color = lv_color_hex(climb ? C_ORANGE : C_BORDER);
+        rd.bg_color = ui_col(climb ? C_ORANGE : C_BORDER);
         lv_area_t ar = {a.x1 + x, a.y1 + y, a.x1 + x, a.y1 + 83};
         lv_draw_rect(layer, &rd, &ar);
     }
@@ -650,8 +686,10 @@ void scr_confirm(lv_obj_t *r, const ui_model_t *m)
     } else if (k == UI_CONFIRM_FORGET_SENSOR) {
         int hr = m->forget_kind == 2; /* the heart-rate screen names its strap "Sensor" (board 22) */
         int trn = m->forget_kind == 3;
-        snprintf(msg, sizeof msg, "%s \xC2\xB7\xC2\xB7\xC2\xB7%s will be removed from this unit. You can pair it again from Sensors.",
-                 trn ? m->trn_name : hr ? "Sensor" : m->pm_name, trn ? m->trn_id4 : hr ? m->hr_id4 : m->pm_id4);
+        char id[40];
+        ident(id, sizeof id, trn ? m->trn_name : hr ? (is_ant_name(m->hr_name) ? m->hr_name : "Sensor") : m->pm_name,
+              trn ? m->trn_id4 : hr ? m->hr_id4 : m->pm_id4);
+        snprintf(msg, sizeof msg, "%s will be removed from this unit. You can pair it again from Sensors.", id);
     } else {
         snprintf(msg, sizeof msg, "The phone must be paired again before it can send workouts or routes, or collect rides.");
     }
@@ -671,8 +709,13 @@ void scr_heart_rate(lv_obj_t *r, const ui_model_t *m)
     int conn = m->v.hr_state == CC_SENS_OK;
     ui_status(r, m);
     ui_header44(r, 22, "Heart rate", &font_b700_18, 1);
-    snprintf(t, sizeof t, "Sensor \xC2\xB7\xC2\xB7\xC2\xB7%s", m->hr_id4);
-    identity(r, t, "Bluetooth", conn ? CHIP_NEUTRAL : CHIP_PENDING, conn ? "CONNECTED" : "SEARCHING");
+    int ant = is_ant_name(m->hr_name);
+    if (ant)
+        snprintf(t, sizeof t, "Sensor %s", m->hr_id4);
+    else
+        snprintf(t, sizeof t, "Sensor \xC2\xB7\xC2\xB7\xC2\xB7%s", m->hr_id4);
+    identity(r, t, ant ? "ANT+" : "Bluetooth", conn ? CHIP_NEUTRAL : CHIP_PENDING,
+             ant && !m->v.ant_on ? "ANT+ OFF" : conn ? "CONNECTED" : "SEARCHING");
     ui_caps(r, 8, 116, 0, LV_TEXT_ALIGN_LEFT, "LIVE HEART RATE");
     snprintf(t, sizeof t, conn ? "%d" : "--", m->hr_live);
     ui_text(r, 8, 130, 0, 58, &font_c700_56, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
@@ -731,6 +774,7 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
 /* ------------------------------------------------------------------ 24 Settings */
 const char *ui_build_id = "";
 
+/* rows 0..SET_CYCLIC-1 cycle their value on CHANGE; the last two are read-only (ui_app.c shares these) */
 void scr_settings(lv_obj_t *r, const ui_model_t *m)
 {
     const cc_settings_t *s = &m->v.settings;
@@ -739,21 +783,23 @@ void scr_settings(lv_obj_t *r, const ui_model_t *m)
     char tz[16];
     int tzm = s->tz_min;
     snprintf(tz, sizeof tz, "UTC%c%d:%02d", tzm < 0 ? '-' : '+', (tzm < 0 ? -tzm : tzm) / 60, (tzm < 0 ? -tzm : tzm) % 60);
-    const char *names[6] = {"Brightness", "Screen off", "Units", "Auto-pause", "Time zone", "Firmware"};
     char build[40] = "";
     if (ui_build_id && ui_build_id[0]) snprintf(build, sizeof build, "Build %.32s", ui_build_id);
-    const char *subs[6] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Set by the phone", build};
-    const char *vals[6] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
-                           s->autopause ? "On" : "Off", tz, CC_FW_STRING};
+    const char *names[SET_ROWS] = {"Brightness", "Screen off", "Units", "Auto-pause", "Theme", "ANT+ sensors", "Time zone", "Firmware"};
+    const char *subs[SET_ROWS] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Light reads best in sun",
+                                  "Heart rate and power", "Set by the phone", build};
+    const char *vals[SET_ROWS] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
+                                  s->autopause ? "On" : "Off", m->v.theme == CC_THEME_LIGHT ? "Light" : "Dark",
+                                  m->v.ant_on ? "On" : "Off", tz, CC_FW_STRING};
     ui_status(r, m);
     ui_header36(r, 22, "Settings", "");
-    int sc = clampi(m->scroll, 0, 6 - LIST_ROWS);
-    for (int i = sc; i < 6 && i < sc + LIST_ROWS; i++) {
+    int sc = clampi(m->scroll, 0, SET_ROWS - LIST_ROWS);
+    for (int i = sc; i < SET_ROWS && i < sc + LIST_ROWS; i++) {
         lv_obj_t *row = ui_row46(r, LIST_Y + (i - sc) * 46, names[i], subs[i], i == m->focus, C_TEXT);
-        int cyc = i < 4;
+        int cyc = i < SET_CYCLIC;
         ui_text(row, cyc ? 208 : 228, 0, 0, 45, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, vals[i]);
         if (cyc) ui_icon(row, &ic_cycle_14, 214, 16, C_MUTED);
     }
-    list_thumb(r, LIST_Y, 6, sc);
+    list_thumb(r, LIST_Y, SET_ROWS, sc);
     ui_footer(r, "BACK", FOOT_BACK, "CHANGE", FOOT_PLAIN);
 }

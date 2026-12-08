@@ -35,6 +35,19 @@ extern "C" {
 #define C_BLUE 0x3B8BEB
 #define C_RED_TEXT 0xF2767A
 
+/* The colours above are the dark theme and also the identifiers of the palette: ui_col()/ui_rgb()
+   return the colour for the current theme (ui_theme.c holds the light palette). Draw every colour
+   through them; ui_build() selects the theme from the model. */
+void ui_theme_set(int theme); /* CC_THEME_DARK or CC_THEME_LIGHT */
+int ui_theme(void);
+uint32_t ui_rgb(uint32_t dark_hex);
+lv_color_t ui_col(uint32_t dark_hex);
+
+/* Settings rows: Brightness, Screen off, Units, Auto-pause, Theme, ANT+ sensors (Q61), then Time zone and
+   Firmware (read-only) */
+#define SET_ROWS 8
+#define SET_CYCLIC 6
+
 /* ------------------------------------------------------------------ the model */
 #define UI_MAX_LIST 24
 
@@ -88,7 +101,7 @@ typedef struct {
     ui_ride_item_t summary_ride; cc_fit_summary_t summary; int summary_uploaded; int summary_from_history;
     /* sensors */
     int pm_paired, hr_paired;
-    char pm_name[24], pm_id4[8], hr_id4[8];
+    char pm_name[24], pm_id4[8], hr_name[24], hr_id4[8];
     ui_scan_item_t scan[4]; int n_scan; int scanning;
     int forget_kind;             /* the sensor Confirm "forgetsensor" is about: 2 heart rate, 3 trainer, else power */
     /* smart trainer (QUESTIONS Q57): trn_offer is 1 where trainers can be paired (the firmware's
@@ -273,6 +286,14 @@ void ui_app_touch(int down, int16_t x, int16_t y); /* feeds pointer state for dr
 void ui_app_post_touch(void);          /* dispatches a released tap if LVGL's click event did not fire */
 int ui_is_kebab(const lv_obj_t *o);  /* the header's three-dot button (ui_kit.c) */
 const char *ui_app_last_tap(uint32_t *seq); /* what the last tap did, for a bring-up log */
+
+/* ------------------------------------------------------------------ power-on intro (ui_intro.c, Q60) */
+void ui_intro_begin(uint32_t now_ms);  /* starts the intro on lv_layer_top() over whatever is underneath */
+int ui_intro_step(uint32_t now_ms);    /* advances it (ui_app_step calls this); 1 while it runs */
+int ui_intro_active(void);
+void ui_intro_skip(void);              /* ends it now: any button or tap */
+lv_obj_t *ui_intro_frame(lv_obj_t *parent, uint32_t t_ms); /* one still frame, for the screenshot tool */
+uint32_t ui_intro_length_ms(void);
 
 /* ------------------------------------------------------------------ scenarios (screenshot tool) */
 typedef struct { const char *board; const char *scenario; ui_screen_id_t id; void (*fill)(ui_model_t *m); } ui_scenario_t;

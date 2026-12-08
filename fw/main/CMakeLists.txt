@@ -11,10 +11,16 @@ endif()
 if(DEFINED CC700_BELL_TONE_FINDER)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE BELL_TONE_FINDER=${CC700_BELL_TONE_FINDER})
 endif()
+# make fw-lcdvendor builds with -DCC700_LCD_VENDOR_INIT=1 (board_pins.h): the ST7789 vendor register init.
+if(DEFINED CC700_LCD_VENDOR_INIT)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LCD_VENDOR_INIT=${CC700_LCD_VENDOR_INIT})
+endif()
 # LVGL's allocator lives in mem_esp.c (CONFIG_LV_USE_CUSTOM_MALLOC). liblvgl.a is linked after this
 # component and nothing here calls lv_malloc_core, so without this the archive member that defines it
 # might never be pulled in and the link would fail with undefined lv_*_core symbols.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")
 # The phone link's IDF-free helpers (host-tested by core/tests/test_fw_phone_bond.c). Kept off the SRCS
 # line above so that branches adding sources there merge without a conflict.
-target_sources(${COMPONENT_LIB} PRIVATE phone_bond.c link_trace.c)
+target_sources(${COMPONENT_LIB} PRIVATE phone_bond.c link_trace.c boot_logic.c boot_guard.c)
+# ANT+ sensors (QUESTIONS Q61): the pure page decoders and manager, and the glue to the nRF task.
+target_sources(${COMPONENT_LIB} PRIVATE ant_pages.c ant_mgr.c ant_esp.c)

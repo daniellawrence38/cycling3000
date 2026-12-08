@@ -11,7 +11,7 @@ PYTHON  ?= python3
 JOBS    ?= $(shell nproc 2>/dev/null || echo 4)
 BUILD   := build
 
-.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots android fw-build fw-export fw-tonefind fw-check clean
+.PHONY: all deps test test-c test-c-plain test-c-asan test-py vectors sim shots intro android fw-build fw-export fw-tonefind fw-lcdvendor fw-check clean
 
 all: test
 
@@ -57,6 +57,12 @@ shots: sim
 	-cd tools/design && NODE_PATH="`npm root -g`" node render_boards.js --fonts "$(CURDIR)/build/deps/node/node_modules/@fontsource" --gen "$(CURDIR)/ui/out/design/canvas/project" --out "$(CURDIR)/ui/out/mockup" >/dev/null
 	$(PYTHON) tools/design/contact_sheet.py --lv ui/out/lvgl --ref ui/out/mockup --out ui/out/contact-sheet.png
 
+# The power-on intro (QUESTIONS Q60), rendered frame by frame from the simulator, and a GIF of it for review.
+intro: sim
+	rm -rf ui/out/intro && mkdir -p ui/out
+	$(BUILD)/host/ui/ccsim --intro ui/out/intro
+	$(PYTHON) tools/design/intro_gif.py ui/out/intro ui/out/intro.gif
+
 # Android :core and :testing (JVM). The shared protocol suite also runs against simunit, so build it
 # first. cleanTest is not belt and braces: the simunit-backed tests run a C binary that Gradle does not
 # know is an input, so a change to core/ leaves the test tasks UP-TO-DATE and this target reports green
@@ -86,6 +92,13 @@ fw-tonefind:
 	! grep -n "warning:" build/fw-tonefind.log
 	cp build/fw-tonefind/cc700.bin build/fw-tonefind/app.bin
 	@echo "fw-tonefind: build/fw-tonefind/app.bin built (BELL_TONE_FINDER 1). Nothing was flashed."
+
+# The ST7789 vendor register init (LCD_VENDOR_INIT 1, board_pins.h) for the panel A/B test. Never flashes.
+fw-lcdvendor:
+	idf.py -C fw -B build/fw-lcdvendor -DCC700_LCD_VENDOR_INIT=1 app 2>&1 | tee build/fw-lcdvendor.log
+	! grep -n "warning:" build/fw-lcdvendor.log
+	cp build/fw-lcdvendor/cc700.bin build/fw-lcdvendor/app.bin
+	@echo "fw-lcdvendor: build/fw-lcdvendor/app.bin built (LCD_VENDOR_INIT 1). Nothing was flashed."
 
 clean:
 	rm -rf $(BUILD) tools/reference/cc700-test-vectors.md

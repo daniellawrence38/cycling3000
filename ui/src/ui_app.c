@@ -249,7 +249,8 @@ static void fill_model(void)
                that is asleep is still paired and shows as searching. */
             m->pm_paired = U.hooks.sensor_saved(1, m->pm_name, (int)sizeof m->pm_name, m->pm_id4,
                                                 (int)sizeof m->pm_id4, NULL);
-            m->hr_paired = U.hooks.sensor_saved(2, NULL, 0, m->hr_id4, (int)sizeof m->hr_id4, &m->hr_bars);
+            m->hr_paired = U.hooks.sensor_saved(2, m->hr_name, (int)sizeof m->hr_name, m->hr_id4,
+                                                (int)sizeof m->hr_id4, &m->hr_bars);
             m->trn_offer = 1;
             m->trn_paired = U.hooks.sensor_saved(3, m->trn_name, (int)sizeof m->trn_name, m->trn_id4,
                                                  (int)sizeof m->trn_id4, NULL);
@@ -398,7 +399,7 @@ static int list_len(ui_screen_id_t s)
     case SCR_WORKOUTS: return U.m.n_workouts;
     case SCR_ROUTES: return U.m.n_routes;
     case SCR_HISTORY: return U.m.n_rides;
-    case SCR_SETTINGS: return 6;
+    case SCR_SETTINGS: return SET_ROWS;
     case SCR_SENSORS: return sensor_rows(&U.m, NULL, NULL, NULL);
     case SCR_ADD_SENSOR: return U.m.n_scan;
     case SCR_PROFILE: case SCR_MAX_HR: return 5;
@@ -585,6 +586,8 @@ static void activate(void)
         case 1: s.screen_off = (uint8_t)((s.screen_off + 1) % CC_SCREENOFF_N); break;
         case 2: s.units = (uint8_t)((s.units + 1) % CC_UNITS_N); break;
         case 3: s.autopause = !s.autopause; break;
+        case 4: cc_cmd_set_theme(m->v.theme == CC_THEME_LIGHT ? CC_THEME_DARK : CC_THEME_LIGHT); break;
+        case 5: cc_cmd_set_ant(m->v.ant_on ? 0 : 1); break; /* ANT+ sensors (Q61): the firmware follows cc_view()->ant_on */
         default: break;
         }
         cc_cmd_settings(&s);
@@ -639,6 +642,7 @@ static void gestures(void)
 {
     cc_gesture_t g;
     while (cc_poll_gesture(&g)) {
+        if (ui_intro_active()) { ui_intro_skip(); U.last_input_ms = U.now; continue; } /* a press only skips the intro */
         U.had_input = 1;
         U.last_input_ms = U.now;
         U.dirty = 1;
@@ -839,6 +843,13 @@ void ui_app_touch(int down, int16_t x, int16_t y)
             U.touch_x0 = x;
             U.touch_y0 = y;
             U.touch_last_y = y;
+            if (ui_intro_active()) { /* a tap only skips the intro */
+                ui_intro_skip();
+                U.dirty = 1;
+                U.touch_ate = 1;
+                U.touch_dragged = 1;
+                return;
+            }
             if (U.blank) {
                 U.blank = 0;
                 U.dirty = 1;
@@ -925,6 +936,7 @@ void ui_app_step(uint32_t now_ms)
     int prev_focus = cc_view()->focus;
     uint32_t prev_banner_id = cc_view()->banner.id;
     U.now = now_ms;
+    ui_intro_step(now_ms);
     gestures();
     const cc_view_t *v = cc_view();
     if (v->state != U.last_state) {

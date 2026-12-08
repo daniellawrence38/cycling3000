@@ -1315,9 +1315,98 @@ from the unit.
 2. Load a workout and ride a few steps: ERG should follow each step.
 3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
 
+## Improvements from other projects, and a light theme · 7 December 2026
+
+Daniel asked for a review of related GitHub projects (`docs/EXTERNAL-REVIEW.md`). He then asked for
+the recommended items and a light mode, built and tested without the unit. Music control, tail lights and
+Di2 page turns were declined.
+
+**Built:**
+- **Recovery and reference docs:**
+  - `BRINGUP.md`: the stock firmware formats the whole eMMC if it cannot mount it.
+  - `NRF-PROTOCOL.md`: ANT+, IMU and button facts.
+  - `RE-FINDINGS-2.md`: GNSS, EPO, and the C606 against the CC700.
+  - `STOCK-APP-FINDINGS.md`: the stock BLE file transfer and the route `.bin` format.
+  - `IDEAS.md`: I14 to I20.
+- **Boot guard** (`fw/main/boot_guard.c`, logic in `boot_logic.c`):
+  - The task watchdog now panics: 30 s during boot, 10 s once the unit has been up for 30 s.
+  - An RTC record keeps the boot stage and a strike count.
+  - After 3 crash or watchdog resets in a row, a safe boot skips the stage that failed (storage or Bluetooth).
+  - Flashing and other deliberate resets never count as strikes.
+  - The eMMC read-out builds keep the watchdog at warn-only.
+- **eMMC** tries 40 MHz first and falls back to 20 MHz; it never formats. FatFS fast seek is on. PSRAM runs at 80 MHz.
+- **ST7789 vendor init** is a separate image only (`make fw-lcdvendor`; `LCD_VENDOR_INIT` defaults to 0).
+- **NMEA:** tests for over-long `$PAIRSAT` lines and split reads. The parser already handled both.
+- **XDS AD350 power meter.** It is the 0x1828 profile, tried when a meter has no 0x1818. The start
+  write's error 0x81 is treated as success. Cadence goes in as a synthetic crank counter, and packets are
+  bounds-checked (`test_fw_xds`).
+- **Light theme** (Q58). It is a Settings row, stored as a tail on the profile record, and compatible
+  both ways. The palette is checked for contrast by `test_theme_contrast.py`. There are 22 light
+  scenarios in `make shots`.
+
+**Verified here:**
+- `make test`: 30 C suites plain, 28 under ASan, and 99 Python tests. The vectors are unchanged.
+- `make shots`: 97 scenarios.
+- `make fw-build`: `app.bin` is 1,427,456 bytes (17 %) with no warnings.
+- `make fw-lcdvendor` builds.
+- `make fw-check`: 55 sources clean for xtensa.
+- The effective config shows DIO flash, PSRAM at 80 MHz, fast seek, and watchdog panic.
+- This session used ESP-IDF v5.5.6 in a new cloud environment, "cycling3000", which allows the Espressif and GitHub download hosts.
+- `make android` was not run: Gradle dependencies are blocked here.
+
+**Not verified:** nothing has run on the unit. The checks are listed in Q59.
+
+## Power-on intro · 7 December 2026
+
+Daniel asked for a bike-themed intro, in the spirit of the Bond opening (Q60). It is original, not a
+recreation:
+- a wheel rolls in and becomes a chainring aperture;
+- a rider sprints through the seven zones;
+- the ring spins out onto the CYCLING 3000 wordmark.
+
+It is about 3.9 s long and any button or tap skips it. It plays on switch-on, but not after a crash,
+watchdog reset, brown-out or safe boot. `make intro` renders the frames and `ui/out/intro.gif`. The
+simulator plays it on start.
+
+**Verified here:**
+- `make test`: 30 suites plain, 28 under ASan, and 99 Python tests.
+- UI lint: 97 scenarios clean.
+- `make fw-build`: `app.bin` is 1,434,848 bytes (17 %), with no warnings.
+
+**Not verified:** the frame rate on the unit, and how the skip feels on real buttons.
+
+## ANT+ heart rate and power sensors · 7 December 2026
+
+Daniel approved ANT+ (Q61), behind an "ANT+ sensors" setting that defaults to Off. With it Off the firmware
+sends nothing new to the nRF (a 24 h host test checks this).
+- Setting in a second rider-profile tail (23 bytes, own CRC); old files load with ANT off.
+- Frame builders and parsers pinned whole (open, close, scan, scan stop; status, scan result, data).
+- Page decoders for HR (type 120) and power (type 11, pages 0x10 and 0x12).
+- A pure-logic manager (`fw/main/ant_mgr.c`) with thin glue; follows the NRF-PROTOCOL.md pitfalls.
+- Pairing from Add sensor, bonds with `addr_type` 0xA7 in the existing bond file.
+- Simulator rows, Q61, NRF-PROTOCOL.md and IDEAS.md I14 updated, `hal_nrf.h` comment extended.
+
+**Verified here:** `make test`, UI lint 0 problems, `make fw-build` (`app.bin` 1,445,792 bytes) and
+`make fw-check` (59 sources) with no warnings.
+
+**Not verified:** every ANT+ frame and page on the unit. Page 0x12 is from public spec knowledge. Closing
+channels before a scan is a cautious reading. The glue and UI have no host test beyond lint. The checks are
+listed in Q61.
+
+## ANT+ power meter zero offset · 7 December 2026
+
+Daniel asked for a calibration reset for the power meter (Q62). The Power meter screen now zeroes an ANT+ meter as well as a Bluetooth one.
+- One new transmit frame, the ANT+ manual zero request (kind 2, id 11, `01 AA FF FF FF FF FF FF`), pinned whole and added to the `hal_nrf_ant_send` allowlist (nothing else new). Sent only on CALIBRATE ZERO, with ANT+ On, the power channel receiving and no scan open.
+- The meter's page 0x01 answer: 0xAC is success (offset logged), 0xAF is failure, silence is failure at 10 s. The nRF's acknowledgement is never read.
+- `calib.c` takes either transport; the Bluetooth path and its tests are unchanged. UNSUPPORTED now reads "This meter cannot be zeroed from the unit." Simulator: `PowerMeter ant_done`, `ant_unsupported`.
+
+**Verified here:** host tests (calibration over ANT+, manager, page decoder, frame and allowlist), `make test`, UI lint 0 problems, `make fw-build` (`app.bin` 1,447,376 bytes) and `make fw-check` (59 sources), no warnings.
+
+**Not verified:** the frame and the 0xAC/0xAF answer on the unit, and the sensors.c and ant_esp.c glue (no host test beyond compiling). The bench check is in Q62.
+
 ## Flash from the phone · 7 December 2026
 
-Daniel asked for firmware updates from his phone (Q58). USB-OTG chosen over BLE OTA (see Q58); the firmware is unchanged. Built:
+Daniel asked for firmware updates from his phone (Q63). USB-OTG chosen over BLE OTA (see Q63); the firmware is unchanged. Built:
 - **`:sync` `cc700.sync.flash`:** `SerialPort`, SLIP framing, `RomLoader` (SYNC, READ_REG, SPI_ATTACH, SPI_SET_PARAMS, FLASH_BEGIN, FLASH_DATA, FLASH_END, SPI_FLASH_MD5; plain writes, no stub), USB-Serial/JTAG reset sequences, `ImageCheck` (the offline checks of `flash_app.ps1` plus the chip id) and `Flasher` (the only flash address is the private constant 0x7F0000, ota_1).
 - **`:app`:** `UsbCdcPort`, `UsbPermission`, a Firmware section on the Unit tab (pick app.bin, checks, type yes, progress, MD5 result), USB host feature and `usb_device_filter.xml` in the manifest.
 - **Docs:** `docs/PHONE-FLASH.md`.
@@ -1334,4 +1423,4 @@ Daniel asked for firmware updates from his phone (Q58). USB-OTG chosen over BLE 
 
 **Which build is running.** After the phone flash the unit's Settings > Firmware showed `v0.1.0`: that is the fixed `CC_FW_STRING` in `core/include/cc700/version.h`, the same for every build, so it cannot show whether a new image is running. The Firmware row now has a second line, `Build <stamp>`, from the image's own version stamp (`esp_app_get_description()->version`, the git commit, the same stamp the phone app and `flash_app.ps1` show before flashing); the boot log prints it too. The simulator leaves it empty, so screenshots are unchanged. Host tests 28 of 28 and the simulator build pass; **the firmware build was not run here (no ESP-IDF)**, so `make fw-build` on the PC is the check. `esp_app_format` added to the component's requirements (read-only; no OTA or flash-write code).
 
-**Firmware built by GitHub Actions, 8 December 2026.** `.github/workflows/firmware.yml` runs `tools/fw_build.sh` in `espressif/idf:v5.5.6` on every push that touches `fw/`, `core/`, `hal/` or `ui/`, checks the image stamp equals the commit and uploads `app.bin` with `build-info.json` as the artifact `cc700-fw` (kept 90 days). First run on `58e4c6e`: success, no warnings, `app.bin` 1,416,288 bytes (17 %), stamp `58e4c6e`. That run is also the first firmware compile of the Settings `Build <stamp>` row (`0f498d3`). The phone app lists and downloads these builds (Q59, `GitHubBuilds`, 60 `:sync` tests); `:app` not yet compiled with it.
+**Firmware built by GitHub Actions, 8 December 2026.** `.github/workflows/firmware.yml` runs `tools/fw_build.sh` in `espressif/idf:v5.5.6` on every push that touches `fw/`, `core/`, `hal/` or `ui/`, checks the image stamp equals the commit and uploads `app.bin` with `build-info.json` as the artifact `cc700-fw` (kept 90 days). First run on `58e4c6e`: success, no warnings, `app.bin` 1,416,288 bytes (17 %), stamp `58e4c6e`. That run is also the first firmware compile of the Settings `Build <stamp>` row (`0f498d3`). The phone app lists and downloads these builds (Q64, `GitHubBuilds`, 60 `:sync` tests); `:app` not yet compiled with it.

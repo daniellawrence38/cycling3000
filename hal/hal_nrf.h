@@ -23,9 +23,29 @@
  *   Buzzer                id 16, e2 01 <tone> 00 00 00 00 00  hal_nrf_buzzer(): the bell (Q51). Only once
  *                                                        the handshake is RUNNING, never during a
  *                                                        power-off, at most one per 300 ms
- * Nothing else is sent: no GNSS power-off, no SendCheckPowerOnReasonCmd, nothing to the ANT+
- * side, no co-processor upgrade (a "bootloader" reply stops all transmitting), and nothing to the GNSS
- * receiver on UART0. */
+ * ANT+ (QUESTIONS Q61, owner's approval of 7 December 2026), ONLY while the "ANT+ sensors" setting is On
+ * (default Off; with it Off none of these five is ever sent and the firmware transmits exactly what is
+ * listed above). All kind 2, 16 bytes, each pinned whole in core/tests/test_nrf_proto.c;
+ * fw/main/ant_mgr.c decides when:
+ *   ANT open channel      id 1,  17 <devtype> <numLo> <numHi> <trans> 00 19 00  a bonded ANT+ sensor
+ *                                                        (device type 11 power, 120 heart rate), once the
+ *                                                        handshake is RUNNING and 8 s after the power-on
+ *                                                        command; once per channel, again only after a
+ *                                                        search timeout and a back-off of 30 s or more
+ *   ANT close channel     id 1,  17 <devtype> 00 00 00 01 00 00  a channel opened this boot: sensor
+ *                                                        forgotten or replaced, setting turned Off, or
+ *                                                        Add sensor needs to scan. Never at boot.
+ *   ANT scan              id 16, e1 02 00 1e 00 ff 00 00         30 s, only while Add sensor is open
+ *   ANT scan stop         id 16, e1 02 00 00 00 ff 00 00         when Add sensor closes or the setting
+ *                                                        goes Off, once per scan
+ *   ANT calibration       id 11, 01 AA FF FF FF FF FF FF         manual zero of the bonded ANT+ power meter
+ *                                                        (Q62): only on the rider's CALIBRATE ZERO, with
+ *                                                        the setting On, the power channel receiving and
+ *                                                        no scan running; one frame per press, and the
+ *                                                        nRF's acknowledgement is never read as success
+ * Nothing else is sent: no GNSS power-off, no SendCheckPowerOnReasonCmd, no ANT+ frame while the setting
+ * is Off, no other ANT+ transmit page (shifting, Di2), no co-processor upgrade (a "bootloader" reply
+ * stops all transmitting), and nothing to the GNSS receiver on UART0. */
 #ifndef CC700_HAL_NRF_H
 #define CC700_HAL_NRF_H
 #include <stdint.h>

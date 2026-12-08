@@ -131,7 +131,8 @@
 #define PIN_SDMMC_D2 18
 #define PIN_SDMMC_D3 15
 #define SDMMC_BUS_WIDTH 4
-#define SDMMC_MAX_FREQ_KHZ 20000
+#define SDMMC_MAX_FREQ_KHZ 20000 /* the stock firmware's limit, and the fallback */
+#define SDMMC_FAST_FREQ_KHZ 40000 /* SDMMC_FREQ_HIGHSPEED, tried first by hal_fs_esp.c (unverified) */
 /* What the firmware does with that storage. It has never been backed up (bring-up step 1), so the
  * order is: probe it read-only, copy it off, and only then write to it.
  *   0  leave it alone: null storage, nothing is saved
@@ -143,6 +144,14 @@
  *      Built separately by `make fw-export` (build/fw-export/app.bin), which sets it from CMake. */
 #ifndef FS_EMMC_MODE
 #define FS_EMMC_MODE 2
+#endif
+
+/* ST7789 vendor register init (docs/EXTERNAL-REVIEW.md item 2). 0 in the normal build: only esp_lcd's
+ * generic init plus inversion, as confirmed on the unit. 1, built separately by `make fw-lcdvendor`
+ * (build/fw-lcdvendor/app.bin): hal_display_esp.c also sends the register table after esp_lcd_panel_init
+ * (porch, gate, VCOM, power, both gamma curves), for an A/B comparison of text sharpness. */
+#ifndef LCD_VENDOR_INIT
+#define LCD_VENDOR_INIT 0
 #endif
 
 /* Bell tone finder (QUESTIONS Q56). 0 in the normal build: every ring plays CC_BELL_TONE. 1, built
