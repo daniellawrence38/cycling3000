@@ -63,6 +63,7 @@ class Graph(private val ctx: Context) {
     val keys = KeyStore(ctx)
     val orsKey = KeyStore(ctx, KeySlot.ORS)
     val assistKey = KeyStore(ctx, KeySlot.OPENROUTER)
+    val githubKey = KeyStore(ctx, KeySlot.GITHUB)
     val http: OkHttpClient = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     /** Route planning on the phone; the key is read from [orsKey] for each request and kept nowhere else. */
     val routing = OrsClient(http, { orsKey.get() })

@@ -7,11 +7,13 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -35,11 +37,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cc700.app.graph
 import cc700.app.usb.UsbCdcPort
 import cc700.app.usb.UsbPermission
 import cc700.sync.flash.FlashException
 import cc700.sync.flash.FlashProgress
 import cc700.sync.flash.Flasher
+import cc700.sync.flash.FwBuild
+import cc700.sync.flash.GitHubBuilds
+import cc700.sync.flash.GitHubException
 import cc700.sync.flash.ImageCheck
 import cc700.sync.flash.ImageRefused
 import cc700.sync.flash.ImageReport
@@ -54,6 +60,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 /** What the Firmware section shows. */
@@ -65,8 +74,16 @@ data class FirmwareUi(
     val problem: String? = null,
     val progress: FlashProgress? = null,
     val doneMessage: String? = null,
+    /** The latest CI builds from GitHub, newest first, as last fetched. */
+    val builds: List<FwBuild> = emptyList(),
+    val listing: Boolean = false,
+    /** The id of the build being downloaded. */
+    val downloading: Long? = null,
+    /** Why the build list or a build download failed. */
+    val buildsProblem: String? = null,
 ) {
     val running get() = progress != null
+    val busy get() = running || listing || downloading != null
 }
 
 /**
@@ -88,11 +105,50 @@ class FirmwareModel(private val app: Application) : AndroidViewModel(app) {
                     app.contentResolver.openInputStream(uri)?.use { readUpTo(it, OTA1_SIZE_BYTES + 1) }
                         ?: throw IOException("Could not open the file.")
                 }
-                _ui.value = FirmwareUi(fileName = name, image = bytes, report = ImageCheck.check(bytes))
+                loaded(name, bytes, ImageCheck.check(bytes), null)
             } catch (e: ImageRefused) {
-                _ui.value = FirmwareUi(fileName = name, problem = e.message)
+                loaded(name, null, null, e.message)
             } catch (e: IOException) {
-                _ui.value = FirmwareUi(fileName = name, problem = "Could not read the file: ${e.message}")
+                loaded(name, null, null, "Could not read the file: ${e.message}")
+            }
+        }
+    }
+
+    /** Replaces whatever image was loaded; the build list stays. */
+    private fun loaded(name: String, image: ByteArray?, report: ImageReport?, problem: String?) {
+        _ui.update {
+            it.copy(fileName = name, image = image, report = report, problem = problem, doneMessage = null, buildsProblem = null, downloading = null)
+        }
+    }
+
+    /** Fetches the list of recent CI builds from GitHub. */
+    fun refreshBuilds() {
+        if (_ui.value.busy) return
+        _ui.update { it.copy(listing = true, buildsProblem = null) }
+        viewModelScope.launch {
+            try {
+                val g = app.graph
+                val list = withContext(Dispatchers.IO) { GitHubBuilds(g.http, { g.githubKey.get() }).list(MAX_BUILDS) }
+                _ui.update { it.copy(builds = list, listing = false) }
+            } catch (e: GitHubException) {
+                _ui.update { it.copy(builds = emptyList(), listing = false, buildsProblem = e.message) }
+            }
+        }
+    }
+
+    /** Downloads [build], checks it, and loads it as if it had been picked from a file. */
+    fun fetchBuild(build: FwBuild) {
+        if (_ui.value.busy) return
+        _ui.update { it.copy(downloading = build.id, buildsProblem = null) }
+        viewModelScope.launch {
+            try {
+                val g = app.graph
+                val d = withContext(Dispatchers.IO) { GitHubBuilds(g.http, { g.githubKey.get() }).download(build, OTA1_SIZE_BYTES.toLong()) }
+                loaded("GitHub · ${build.branch.ifEmpty { "?" }} · ${build.shortSha}", d.image, ImageCheck.check(d.image), null)
+            } catch (e: GitHubException) {
+                _ui.update { it.copy(downloading = null, buildsProblem = e.message) }
+            } catch (e: ImageRefused) {
+                _ui.update { it.copy(downloading = null, buildsProblem = e.message) }
             }
         }
     }
@@ -108,7 +164,7 @@ class FirmwareModel(private val app: Application) : AndroidViewModel(app) {
         } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "app.bin"
 
     fun clear() {
-        if (!_ui.value.running) _ui.value = FirmwareUi()
+        if (!_ui.value.running) _ui.update { it.copy(fileName = null, image = null, report = null, problem = null, doneMessage = null, buildsProblem = null) }
     }
 
     fun cancel() { job?.cancel() }
@@ -151,6 +207,8 @@ class FirmwareModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun set(p: FlashProgress) { _ui.update { it.copy(progress = p) } }
 
+    private companion object { const val MAX_BUILDS = 5 }
+
     /** Reads at most [limit] bytes (InputStream.readNBytes needs Android 13). */
     private fun readUpTo(input: java.io.InputStream, limit: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
@@ -184,6 +242,36 @@ fun FirmwareSection() {
             color = Tok.muted,
         )
         Spacer(Modifier.height(10.dp))
+
+        Text("Latest builds from GitHub", style = MaterialTheme.typography.titleSmall, color = Tok.text)
+        Spacer(Modifier.height(4.dp))
+        ui.builds.forEach { b ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !ui.busy) { model.fetchBuild(b) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("${b.branch.ifEmpty { "?" }} · ${b.shortSha}", style = MaterialTheme.typography.bodyMedium, color = Tok.text)
+                    Text("${ageText(b.created)} · ${sizeText(b.sizeInBytes)}", style = MaterialTheme.typography.bodySmall, color = Tok.muted)
+                }
+                if (ui.downloading == b.id) LinearProgressIndicator(modifier = Modifier.width(48.dp), color = Tok.route, trackColor = Tok.divider)
+            }
+        }
+        if (ui.listing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Tok.route, trackColor = Tok.divider)
+            Spacer(Modifier.height(6.dp))
+        }
+        ui.buildsProblem?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.bad)
+            Spacer(Modifier.height(6.dp))
+        }
+        OutlinedButton(onClick = { model.refreshBuilds() }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) {
+            Text(if (ui.builds.isEmpty()) "Refresh" else "Refresh builds")
+        }
+        Spacer(Modifier.height(12.dp))
 
         ui.report?.let { r ->
             Text(ui.fileName ?: "app.bin", style = MaterialTheme.typography.titleSmall, color = Tok.text)
@@ -222,10 +310,10 @@ fun FirmwareSection() {
             OutlinedButton(onClick = { model.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
         }
 
-        if (!ui.running) {
+        if (!ui.busy) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
-                    Text(if (ui.image == null) "Choose app.bin" else "Choose another")
+                    Text(if (ui.image == null) "Choose file" else "Choose another file")
                 }
                 if (ui.image != null) {
                     Spacer(Modifier.width(8.dp))
@@ -277,3 +365,16 @@ private fun FwLine(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodySmall, color = Tok.text)
     }
 }
+
+/** "2 h ago" style age of [t]; empty when the time is unknown. */
+private fun ageText(t: Instant?): String {
+    if (t == null) return ""
+    val m = Duration.between(t, Instant.now()).toMinutes().coerceAtLeast(0)
+    return when {
+        m < 60 -> "$m min ago"
+        m < 48 * 60 -> "${m / 60} h ago"
+        else -> "${m / (24 * 60)} d ago"
+    }
+}
+
+private fun sizeText(bytes: Long): String = String.format(Locale.US, "%.2f MB", bytes / 1_000_000.0)

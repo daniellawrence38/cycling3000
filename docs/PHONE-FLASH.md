@@ -14,6 +14,18 @@ The Unit tab has a **Firmware** section. It does the same job as `tools\fw\flash
 
 **What it does not do:** switch otadata. If the unit currently starts the stock firmware, writing ota_1 is harmless: the unit keeps starting stock, and the app says so. Making the unit start ota_1 is still the PC's job (`tools\fw\flash_app.ps1` writes a new otadata after you type yes, from a copy of the unit's own).
 
+## From GitHub
+
+Instead of copying `app.bin` by hand, the Firmware section can fetch the latest CI build. The GitHub Actions workflow in the private repository `daniellawrence38/cycling3000` uploads, on each push, an artifact named `cc700-fw` holding `app.bin` and `build-info.json` (full sha, short sha, branch, run number, build time). GitHub keeps artifacts for 90 days.
+
+**Create the token (once):** GitHub > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token. Repository access: **Only select repositories**, then `cycling3000`. Repository permissions: **Actions = Read-only** (nothing else). Expiry is your choice, for example 90 days or 1 year; when it lapses the app says "GitHub refused the token: it may have expired" and you make a new one.
+
+**Give it to the app:** Settings tab > Firmware builds (GitHub) > paste the token > Save token. It is stored encrypted on the phone like the Intervals.icu key; the app only shows whether one is set, never the token. It is used only to talk to api.github.com and is never sent to the storage host GitHub redirects the download to.
+
+**Flash a build:** Unit > Firmware > Refresh > tap a build (branch, short sha, age, size) > the app downloads it and shows the same check as for a file (the source reads "GitHub · branch · sha") > Flash to ota_1 > type yes. "Choose file" remains as the fallback.
+
+**What is checked before the image is offered:** the zip holds `app.bin` and `build-info.json`; the sha in `build-info.json` equals the commit GitHub says built the artifact; the image passes the same checks as a picked file (ESP image marker, chip id 9, fits ota_1); and the image's own version stamp starts with the build's short sha. Any mismatch refuses the build and nothing is sent to the unit. The download is capped at about 10 MB. Like the rest of this feature it has been tested against a mock GitHub server only, and the app code is not compiled here.
+
 ## Steps
 
 1. Build `app.bin` on the PC (`make fw-build`, `build\fw\app.bin`) and get it onto the phone (cable, cloud drive, anything the file picker can see).

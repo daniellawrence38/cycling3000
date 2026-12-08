@@ -224,6 +224,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { g.assistKey.clear(); _hasAssistKey.value = false }
     }
 
+    private val _hasGithubKey = MutableStateFlow(g.githubKey.hasKey())
+    val hasGithubKey: StateFlow<Boolean> = _hasGithubKey.asStateFlow()
+
+    fun saveGithubKey(key: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (key.isBlank()) return@launch
+            g.githubKey.set(key)
+            _hasGithubKey.value = true
+            _message.value = "GitHub token saved"
+        }
+    }
+
+    fun clearGithubKey() {
+        viewModelScope.launch(Dispatchers.IO) { g.githubKey.clear(); _hasGithubKey.value = false }
+    }
+
     fun prefs(s: AppSettings = settings.value) = PlanPrefs(
         profile = s.planProfile,
         favourPaths = s.planFavourPaths,

@@ -49,12 +49,15 @@ fun SettingsScreen(m: AppModel) {
     val hasKey by m.hasKey.collectAsState()
     val hasAssist by m.hasAssistKey.collectAsState()
     val hasOrs by m.hasOrsKey.collectAsState()
+    val hasGithub by m.hasGithubKey.collectAsState()
     var key by remember { mutableStateOf("") }
     var assistKey by remember { mutableStateOf("") }
     var orsKey by remember { mutableStateOf("") }
+    var githubKey by remember { mutableStateOf("") }
     var confirmRemoveKey by remember { mutableStateOf(false) }
     var confirmRemoveAssist by remember { mutableStateOf(false) }
     var confirmRemoveOrs by remember { mutableStateOf(false) }
+    var confirmRemoveGithub by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -172,6 +175,52 @@ fun SettingsScreen(m: AppModel) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Any OpenRouter model ID that supports tool calling. Default: ${AssistPlanner.DEFAULT_MODEL}. Stored encrypted on this phone only.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.muted,
+                )
+            }
+        }
+
+        sectionHeader("Firmware builds (GitHub)")
+        item {
+            CcCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(CcIcons.Key, contentDescription = null, tint = if (hasGithub) Tok.ok else Tok.muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("GitHub token", style = MaterialTheme.typography.titleMedium, color = Tok.text)
+                        Text("GitHub → Settings → Developer settings → Fine-grained tokens", style = MaterialTheme.typography.bodySmall, color = Tok.muted)
+                    }
+                    if (hasGithub) SolidStatusPill("CONFIGURED", Tok.ok) else SolidStatusPill("NOT SET", Tok.muted)
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = githubKey,
+                    onValueChange = { githubKey = it },
+                    label = { Text(if (hasGithub) "Replace GitHub token" else "GitHub token") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { m.saveGithubKey(githubKey); githubKey = "" },
+                        enabled = githubKey.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Save token")
+                    }
+                    if (hasGithub) {
+                        OutlinedButton(onClick = { confirmRemoveGithub = true }) {
+                            Text("Remove", color = Tok.bad)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Fine-grained token, repository cycling3000 only, permission Actions: read. Used only to download firmware builds. Stored encrypted on this phone only.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Tok.muted,
                 )
@@ -428,6 +477,16 @@ fun SettingsScreen(m: AppModel) {
             confirmLabel = "Remove",
             onConfirm = { m.clearAssistKey() },
             onDismiss = { confirmRemoveAssist = false },
+        )
+    }
+
+    if (confirmRemoveGithub) {
+        ConfirmDialog(
+            title = "Remove GitHub token?",
+            text = "Downloading firmware builds from GitHub will stop working until a token is saved again. Choosing a file still works.",
+            confirmLabel = "Remove",
+            onConfirm = { m.clearGithubKey() },
+            onDismiss = { confirmRemoveGithub = false },
         )
     }
 

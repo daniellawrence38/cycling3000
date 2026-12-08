@@ -822,6 +822,15 @@ Not verified: nothing has run on the unit; `:app` has not been compiled (no Andr
 Why it matters: first code in the repository that writes to the unit's flash, even though the unit's own firmware still cannot.
 Answer:
 
+### Q59 · the phone pulls firmware builds from GitHub (Daniel's request) · open
+Question: Daniel wants the app to fetch the latest firmware build and flash it, instead of copying `app.bin` to the phone by hand. How does the phone get the build, given the repository is private?
+Options: (a) a fine-grained GitHub token held on the phone, used to list and download the Actions artifact `cc700-fw`; (b) publish builds somewhere public or on a server of Daniel's; (c) keep copying by hand.
+Default used: (a). `GitHubBuilds` (`android/sync/.../flash/`) lists the artifacts of `daniellawrence38/cycling3000` and downloads one; the Firmware section shows the latest five. Scope: a fine-grained token limited to the one repository with Actions: read only, and nothing else. It is stored like the Intervals.icu key (Tink AEAD under an Android Keystore key, own slot `GITHUB`), shown only as set or not set, never logged or put in a message, and never written to the repository, a document or a test (tests use fake strings and a mock server). It is sent only to api.github.com; the redirect to GitHub's storage host is followed without it. A build is used only if its recorded sha matches GitHub's, the image passes the usual checks, and its version stamp starts with the build's short sha.
+Why (a): the repository is private, so an unauthenticated download is impossible, and (b) would publish the firmware or add a server to run. The token can read build artifacts and workflow logs of one repository and nothing more; it cannot push or change anything.
+Not verified: nothing has run against the real GitHub API or on a phone; `:app` has not been compiled (no Android SDK here). The artifact name `cc700-fw` and the shape of `build-info.json` match `.github/workflows/firmware.yml`.
+Why it matters: first credential for the repository's own host on the phone, and it feeds the code that writes the unit's flash.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)
