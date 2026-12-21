@@ -142,6 +142,8 @@ void cc_tick(uint32_t now_ms);
 
 /* Inputs */
 void cc_on_button(uint32_t now_ms, cc_btn_t b, int down);
+/* How long b has been held down (ms), 0 if it is up: the UI repeats a held stepper from this. */
+uint32_t cc_button_held_ms(uint32_t now_ms, cc_btn_t b);
 void cc_on_power_sample(uint32_t now_ms, int32_t watts, int has_crank, uint16_t revs, uint16_t time);
 void cc_on_hr_sample(uint32_t now_ms, int32_t bpm);
 void cc_on_sensor_state(int kind, cc_sens_state_t st); /* kind 1 power, 2 heart rate, 3 trainer */

@@ -168,6 +168,107 @@ static void test_keep_forget(const char *root)
     }
 }
 
+/* ------------------------------------------------------------------ holding a stepper repeats */
+#define STEP_X(i) (8 + (i) * 58 + 25) /* steppers -5, -1, +1, +5 */
+#define STEP_Y 200
+
+/* Menu, Profile, then FTP or Max heart rate; the focus starts on -5 */
+static void to_editor(const char *root, int max_hr)
+{
+    boot(root);
+    press(CC_BTN_L, 100);
+    for (int i = 0; i < 3; i++) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    if (max_hr) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    expect(ui_app_top() == (max_hr ? SCR_MAX_HR : SCR_PROFILE), "on the stepper screen");
+}
+static void focus_on(int i)
+{
+    for (int k = 0; k < i; k++) press(CC_BTN_PWR, 100);
+}
+/* A finger held still for ms, then lifted, with LVGL's click if by_click */
+static void hold(int x, int y, uint32_t ms, int by_click)
+{
+    for (uint32_t t = 0; t < ms; t += 100) {
+        ui_app_touch(1, (int16_t)x, (int16_t)y);
+        step();
+    }
+    ui_app_touch(0, (int16_t)x, (int16_t)y);
+    if (by_click) send_click(x, y);
+    ui_app_post_touch();
+    step();
+}
+static int ftp_edit(void) { return ui_app_model()->ftp_edit; }
+static int hr_edit(void) { return ui_app_model()->maxhr_edit; }
+
+static void test_hold_button(const char *root)
+{
+    to_editor(root, 0);
+    focus_on(3);
+    int f0 = ftp_edit();
+    press(CC_BTN_R, 400);
+    expect(ftp_edit() == f0 + 5, "button: a press under 0.5 s is one step");
+    press(CC_BTN_R, 900);
+    expect(ftp_edit() == f0 + 5 + 3 * 5, "button: held 0.9 s steps at 0.5, 0.7 and 0.9 s, none on release");
+    f0 = ftp_edit();
+    press(CC_BTN_R, 2500);
+    expect(ftp_edit() == f0 + 11 * 5, "button: held 2.5 s repeats at 5 per second past the core's 1 s hold");
+    f0 = ftp_edit();
+    press(CC_BTN_R, 100);
+    expect(ftp_edit() == f0 + 5, "button: the next short press is one step again");
+    press(CC_BTN_R, 30000);
+    expect(ftp_edit() == CC_FTP_MAX_W, "button: FTP stops at the top of the range");
+
+    to_editor(root, 1);
+    press(CC_BTN_R, 100); /* off -> 175 */
+    focus_on(1);
+    press(CC_BTN_R, 30000);
+    expect(hr_edit() == CC_MAXHR_OFF, "button: holding -1 stops at off, no wrap round to 179");
+    focus_on(2);
+    press(CC_BTN_R, 30000);
+    expect(hr_edit() == CC_MAXHR_MAX_BPM, "button: max heart rate stops at the top of the range");
+
+    to_editor(root, 0);
+    focus_on(4); /* SAVE */
+    press(CC_BTN_R, 1500);
+    expect(ui_app_top() == SCR_PROFILE, "button: a hold on SAVE does nothing");
+}
+
+static void test_hold_touch(const char *root)
+{
+    for (int by_click = 0; by_click < 2; by_click++) {
+        to_editor(root, 0);
+        int f0 = ftp_edit();
+        hold(STEP_X(3), STEP_Y, 300, by_click);
+        expect(ftp_edit() == f0 + 5, "touch: a short tap is one step");
+        hold(STEP_X(2), STEP_Y, 1000, by_click);
+        /* steps at 0.5, 0.7 and 0.9 s of the hold */
+        expect(ftp_edit() == f0 + 5 + 3, "touch: held 1 s repeats, and the release adds no step");
+        hold(STEP_X(3), STEP_Y, 30000, by_click);
+        expect(ftp_edit() == CC_FTP_MAX_W, "touch: FTP stops at the top of the range");
+    }
+    to_editor(root, 1);
+    hold(STEP_X(3), STEP_Y, 300, 0); /* off -> 185 */
+    hold(STEP_X(0), STEP_Y, 30000, 0);
+    expect(hr_edit() == CC_MAXHR_OFF, "touch: holding -5 stops at off");
+
+    to_editor(root, 0);
+    int f0 = ftp_edit();
+    ui_app_touch(1, STEP_X(3), STEP_Y);
+    step();
+    ui_app_touch(1, STEP_X(3), STEP_Y - 60);
+    run_ms(2000);
+    ui_app_touch(0, STEP_X(3), STEP_Y - 60);
+    ui_app_post_touch();
+    step();
+    expect(ftp_edit() == f0, "touch: a drag neither steps nor repeats");
+
+    to_editor(root, 0);
+    hold(120, 120, 2000, 0);
+    expect(ui_app_top() == SCR_PROFILE && ftp_edit() == f0, "touch: a hold off the steppers does nothing");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -179,6 +280,8 @@ int main(int argc, char **argv)
     lv_display_set_flush_cb(d, flush);
     test_keep_discard(argv[1]);
     test_keep_forget(argv[1]);
+    test_hold_button(argv[1]);
+    test_hold_touch(argv[1]);
     printf("%d failures\n", fails);
     return fails ? 1 : 0;
 }

@@ -813,6 +813,13 @@ void cc_on_button(uint32_t now_ms, cc_btn_t b, int down)
     gesture(now_ms, b, 0);
 }
 
+uint32_t cc_button_held_ms(uint32_t now_ms, cc_btn_t b)
+{
+    if (b >= CC_BTN_N || !S.btn[b].down)
+        return 0;
+    return now_ms - S.btn[b].down_ms;
+}
+
 static void buttons_tick(uint32_t now_ms)
 {
     for (int b = 0; b < CC_BTN_N; b++) {

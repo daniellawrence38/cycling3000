@@ -37,6 +37,8 @@ typedef struct {
     int touch_dragged;
     int touch_ate;
     int tap_pending;
+    uint32_t btn_reps;   /* repeat steps made while the right button has been held */
+    uint32_t touch_reps; /* the same for the current (or last) touch */
     int16_t touch_x0, touch_y0, touch_last_y;
     int16_t tap_x, tap_y;
     int graph;            /* a metric graph is open over the ride pages (recording only): U.m.graph says which */
@@ -50,6 +52,9 @@ static ui_app_t U;
 
 /* Longest a touch may hold back the once-a-second redraw outside a ride (ui_app_step). */
 #define UI_TOUCH_REDRAW_HOLD_MS 1500u
+/* A held stepper repeats 5 times a second after half a second (spec board 12, QUESTIONS Q23). */
+#define UI_REPEAT_DELAY_MS 500u
+#define UI_REPEAT_EVERY_MS 200u
 static cc_route_t *rt_ui; /* allocated once on first use (208 KB: PSRAM on the unit) */
 static uint8_t *obj_buf;  /* allocated once on first use (131 KB: PSRAM on the unit) */
 static int rt_ui_ok;
@@ -655,6 +660,8 @@ static void gestures(void)
             continue;
         }
         if (g.hold) continue;
+        /* the release that ends a repeating hold is not one more press */
+        if (g.btn == CC_BTN_R && U.btn_reps) { U.btn_reps = 0; continue; }
         if (U.blank) { U.blank = 0; continue; }
         switch (g.btn) {
         case CC_BTN_PWR:
@@ -666,6 +673,48 @@ static void gestures(void)
         default: break;
         }
     }
+}
+
+/* ------------------------------------------------------------------ holding a stepper */
+/* The stepper (0..3) under a point of the FTP or max heart rate editor, or -1 */
+static int stepper_at(int x, int y)
+{
+    int col = (x - 4) / 58;
+    return y >= 170 && y < 234 && col >= 0 && col < 4 ? col : -1;
+}
+
+static int on_stepper_screen(void)
+{
+    ui_screen_id_t s = ui_app_top();
+    return !U.blank && cc_view()->state == CC_RS_READY && (s == SCR_PROFILE || s == SCR_MAX_HR);
+}
+
+static int repeat_due(uint32_t held_ms, uint32_t reps)
+{
+    return held_ms >= UI_REPEAT_DELAY_MS + reps * UI_REPEAT_EVERY_MS;
+}
+
+/* One repeat of stepper i. Below "off" a max heart rate step starts again from the middle of the
+   range, so a repeat stops there instead of going round. */
+static void repeat_step(int i, uint32_t reps)
+{
+    U.had_input = 1;
+    U.last_input_ms = U.now;
+    if (reps && ui_app_top() == SCR_MAX_HR && U.m.maxhr_edit == CC_MAXHR_OFF && i < 2) return;
+    U.m.focus = i;
+    activate();
+}
+
+static void hold_repeat(void)
+{
+    uint32_t held = cc_button_held_ms(U.now, CC_BTN_R);
+    if (!held) U.btn_reps = 0;
+    else if (on_stepper_screen() && U.m.focus < 4 && repeat_due(held, U.btn_reps))
+        repeat_step(U.m.focus, U.btn_reps++);
+    if (!U.touch_down || U.touch_dragged || !on_stepper_screen()) return;
+    int i = stepper_at(U.touch_x0, U.touch_y0);
+    if (i >= 0 && repeat_due(U.now - U.touch_since, U.touch_reps))
+        repeat_step(i, U.touch_reps++);
 }
 
 static int is_scrollable_list(ui_screen_id_t s)
@@ -719,7 +768,7 @@ static void on_click(lv_event_t *e)
     int idx = (int)(uintptr_t)lv_event_get_user_data(e);
     U.tap_pending = 0;
     tap_note(U.touch_dragged ? "click-ignored-drag item/screen" : "click item/screen", idx, (int)ui_app_top());
-    if (U.touch_dragged) return;
+    if (U.touch_dragged || U.touch_reps) return; /* a drag, or a hold that has already stepped */
     U.had_input = 1;
     U.last_input_ms = U.now;
     U.dirty = 1;
@@ -820,8 +869,8 @@ static void tap_xy(int16_t x, int16_t y)
         return;
     }
     if ((s == SCR_PROFILE || s == SCR_MAX_HR) && y >= 170 && y < 234) {
-        int col = (x - 4) / 58;
-        if (col >= 0 && col < 4) { U.m.focus = col; activate(); }
+        int col = stepper_at(x, y);
+        if (col >= 0) { U.m.focus = col; activate(); }
         return;
     }
     if (s == SCR_CONFIRM) {
@@ -850,6 +899,7 @@ void ui_app_touch(int down, int16_t x, int16_t y)
             U.touch_dragged = 0;
             U.touch_ate = 0;
             U.tap_pending = 0;
+            U.touch_reps = 0;
             U.touch_x0 = x;
             U.touch_y0 = y;
             U.touch_last_y = y;
@@ -888,7 +938,7 @@ void ui_app_touch(int down, int16_t x, int16_t y)
         }
     } else if (U.touch_down) {
         U.touch_down = 0;
-        if (U.touch_ate) return;
+        if (U.touch_ate || U.touch_reps) return;
         /* No swipe page change while recording. Spec 4 gives touch no job while riding ("Not
            required"; the left button changes the page) and lists touch only for the pause menu and
            Confirm while paused. A page that changes under a wet glove or a raindrop is worse than one
@@ -940,6 +990,7 @@ void ui_app_step(uint32_t now_ms)
     uint32_t prev_banner_id = cc_view()->banner.id;
     U.now = now_ms;
     gestures();
+    hold_repeat();
     const cc_view_t *v = cc_view();
     if (v->state != U.last_state) {
         if (v->state == CC_RS_READY && U.last_state != 0xFF) { reset_to(SCR_READY); ui_app_refresh_lists(); }
