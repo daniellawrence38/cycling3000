@@ -196,8 +196,10 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
 
     fun delete(kind: Int, id: ByteArray): Int = request(Op.OBJ_DELETE, byteArrayOf(kind.toByte()) + id).first
 
-    fun rideList(): List<RideInfo> {
-        val r = ByteReader(ok(request(Op.RIDE_LIST), "RIDE_LIST"))
+    fun rideList(): List<RideInfo> = rideListOf(ok(request(Op.RIDE_LIST), "RIDE_LIST"))
+
+    private fun rideListOf(payload: ByteArray): List<RideInfo> {
+        val r = ByteReader(payload)
         return (0 until r.u8()).map { RideInfo(r.u32(), r.u32(), r.u8(), r.u32(), r.u32()) }
     }
 
@@ -254,6 +256,11 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
         val h = hello()
         val ftp = ftpGet()
         timeSet(unixNow, tzMin)
-        return Mirror(h, ftp, objList(1), objList(2), rideList(), capsGet())
+        val workouts = objList(1)
+        val routes = objList(2)
+        /* A recording unit refuses RIDE_LIST; that must not stop the phone connecting (the wind goes mid-ride). */
+        val (st, p) = request(Op.RIDE_LIST)
+        val rides = if (st == Status.BUSY) emptyList() else rideListOf(ok(st to p, "RIDE_LIST"))
+        return Mirror(h, ftp, workouts, routes, rides, capsGet())
     }
 }
