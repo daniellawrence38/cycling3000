@@ -828,6 +828,11 @@ This entry and Q59 to Q62 record what was built and the choices he did not make.
 - **Where.** A second page on the ride summary, reached with the power button or a tap. The FIT file is
   unchanged, because Intervals.icu works these out itself.
 - A ride recovered after a power cut has NP, TSS and kJ but no score.
+- On the summary, a short press of the power button now turns the page. Before, right after a ride it
+  blanked the screen (the screen-off timer still does), and from History it did nothing.
+- Smaller choices: a step's weight comes from its target half way through it (ramps too); a short step
+  still in progress is not in the live score; a ride shorter than 30 s of power has no NP or TSS. TSS
+  is shown as a whole number.
 Options: as built; change any point.
 Default used: as built. The numbers are named constants in `provisional.h`.
 Answer:
@@ -850,6 +855,8 @@ Question: When to remind, given that riding time says little about food and powe
 - Both count the ride timer, so not while paused. If both are due at once they share one banner. A
   reminder waits for other banners to clear rather than being dropped.
 - No temperature adjustment. The only temperature on the unit is inside the case, in the sun.
+- A reminder option changed during a ride counts again from that moment. A banner replaced by a more
+  urgent alert while it is up is not shown again.
 Options: as built; reminders off by default; grams of carbohydrate instead of kJ.
 Default used: as built, on.
 Answer:

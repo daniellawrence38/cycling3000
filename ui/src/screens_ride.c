@@ -527,16 +527,18 @@ void ui_overlays(lv_obj_t *r, const ui_model_t *m)
     case CC_AL_COMPLETE: ic = &ic_check_20; break;
     case CC_AL_POWERLOST: case CC_AL_GPSLOST: case CC_AL_STORAGE: ic = &ic_warn_20; break;
     case CC_AL_LOWBATT: ic = &ic_batt_20; break;
+    case CC_AL_FUEL: ic = &ic_plus_16; break;
     default: break;
     }
-    ui_icon(r, ic, 16, 284, fg);
+    ui_icon(r, ic, ic == &ic_plus_16 ? 18 : 16, ic == &ic_plus_16 ? 286 : 284, fg);
     int rw = b->right[0] ? ui_text_w(&font_c700_28, 0, b->right) + 8 : 0;
     lv_obj_t *t1 = ui_text(r, 44, 278, 186 - rw, 18, &font_b700_15, fg, LV_TEXT_ALIGN_LEFT, 1, b->title);
     lv_label_set_long_mode(t1, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(t1, lv_font_get_line_height(&font_b700_15));
-    lv_obj_t *t2 = ui_text(r, 44, 296, 186 - rw, 14, &font_b600_12, fg, LV_TEXT_ALIGN_LEFT, 0, b->sub);
+    const lv_font_t *sf = b->id == CC_AL_FUEL ? &font_b600_13 : &font_b600_12; /* 13: Q55 */
+    lv_obj_t *t2 = ui_text(r, 44, 296, 186 - rw, 14, sf, fg, LV_TEXT_ALIGN_LEFT, 0, b->sub);
     lv_label_set_long_mode(t2, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_height(t2, lv_font_get_line_height(&font_b600_12));
+    lv_obj_set_height(t2, lv_font_get_line_height(sf));
     if (b->right[0])
         ui_text(r, 230, 268, 0, 52, &font_c700_28, fg, LV_TEXT_ALIGN_RIGHT, 0, b->right);
 }

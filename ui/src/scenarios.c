@@ -27,6 +27,9 @@ void ui_model_demo(ui_model_t *m)
     v->settings.units = CC_UNITS_KM;
     v->settings.autopause = 1;
     v->settings.tz_min = 480;
+    v->alert_cfg.sounds = 1;
+    v->alert_cfg.drink_min = 15;
+    v->alert_cfg.eat_kj = 300;
     v->tz_min = 480;
     v->ring_n = 5;
     v->ring[0] = CC_PAGE_MAIN; v->ring[1] = CC_PAGE_WORKOUT; v->ring[2] = CC_PAGE_PLAN; v->ring[3] = CC_PAGE_CLIMB;
@@ -236,6 +239,8 @@ static void f_al_next(ui_model_t *m)
     alert(m, CC_AL_NEXTSTEP, CC_AL_STYLE_PANEL, cc_zone_rgb[1], "NEXT \xC2\xB7 RECOVER", "136\xE2\x80\x93" "150 W for 4:00", "5 s");
 }
 static void f_al_lap(ui_model_t *m) { alert(m, CC_AL_LAP, CC_AL_STYLE_PANEL, C_TEXT, "LAP 3", "5:12 \xC2\xB7 2.4 km", ""); }
+static void f_al_drink(ui_model_t *m) { alert(m, CC_AL_FUEL, CC_AL_STYLE_PANEL, C_TEXT, "DRINK", "15 min since the last one", ""); }
+static void f_al_fuel(ui_model_t *m) { alert(m, CC_AL_FUEL, CC_AL_STYLE_PANEL, C_TEXT, "EAT AND DRINK", "300 kJ \xC2\xB7 15 min", ""); }
 static void f_al_complete(ui_model_t *m) { alert(m, CC_AL_COMPLETE, CC_AL_STYLE_GREEN, C_GREEN, "WORKOUT COMPLETE", "4 x 8 min threshold", ""); }
 static void f_al_power(ui_model_t *m)
 {
@@ -331,6 +336,25 @@ static void summary(ui_model_t *m, int up)
     m->summary.ascent_m = 312; m->summary.has_ascent = 1; m->summary.avg_speed_mms = 6528;
     m->summary_uploaded = up;
 }
+/* Page 2 (QUESTIONS Q58): ride load, and the score of a workout ride. */
+static void summary_load(ui_model_t *m, int score)
+{
+    summary(m, 1);
+    m->summary_page = 1;
+    m->summary.has_np = 1; m->summary.np = 231; m->summary.work_kj = 1389;
+    m->summary.max_power = 612; m->summary.max_hr = 176;
+    m->summary_ftp = 260;
+    m->summary_has_score = score >= 0;
+    m->summary_score = (uint8_t)(score >= 0 ? score : 0);
+}
+static void f_sum_load(ui_model_t *m) { summary_load(m, 82); }
+static void f_sum_noscore(ui_model_t *m) { summary_load(m, -1); }
+static void f_sum_old(ui_model_t *m) /* a ride saved before Q58: its maxima are known, the load is not */
+{
+    summary(m, 1);
+    m->summary_page = 1;
+    m->summary.max_power = 612; m->summary.max_hr = 176;
+}
 static void f_sum_wait(ui_model_t *m) { summary(m, 0); }
 static void f_sum_up(ui_model_t *m) { summary(m, 1); }
 
@@ -357,6 +381,7 @@ static void f_ph(ui_model_t *m) { f_list(m); }
 static void f_ph_pair(ui_model_t *m) { f_list(m); m->phone = UI_PHONE_PAIRING; m->passkey = 482916; m->v.phone_connected = 0; }
 static void f_ph_none(ui_model_t *m) { f_list(m); m->phone = UI_PHONE_NOT_PAIRED; m->v.phone_connected = 0; }
 static void f_settings(ui_model_t *m) { f_list(m); }
+static void f_settings_alerts(ui_model_t *m) { f_list(m); m->scroll = 4; m->focus = 4; }
 
 /* ------------------------------------------------------------------ heart-rate graph (not a board) */
 /* A threshold interval and its recovery, at second s of the last 5 min (0 oldest): integers only, so
@@ -524,6 +549,12 @@ const ui_scenario_t ui_scenarios[] = {
     {"Phone", "pairing", SCR_PHONE, f_ph_pair},
     {"Phone", "notpaired", SCR_PHONE, f_ph_none},
     {"Settings", "only", SCR_SETTINGS, f_settings},
+    {"Settings", "alerts", SCR_SETTINGS, f_settings_alerts}, /* Q59, Q60; not on the board */
+    {"Summary", "load", SCR_SUMMARY, f_sum_load},             /* page 2 (Q58) */
+    {"Summary", "loadnoscore", SCR_SUMMARY, f_sum_noscore},
+    {"Summary", "loadold", SCR_SUMMARY, f_sum_old},
+    {"Alerts", "drink", SCR_ALERTS, f_al_drink},
+    {"Alerts", "fuel", SCR_ALERTS, f_al_fuel},
     {"HrGraph", "data", SCR_HR_GRAPH, f_hrg_data},
     {"HrGraph", "gaps", SCR_HR_GRAPH, f_hrg_gaps},
     {"HrGraph", "lost", SCR_HR_GRAPH, f_hrg_lost},

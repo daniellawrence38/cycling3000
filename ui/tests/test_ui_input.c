@@ -310,6 +310,53 @@ static void test_phone_waiting(const char *root)
     expect(m->rides_waiting == 1 && shows(lv_screen_active(), "1"), "phone: a ride marked uploaded is not waiting");
 }
 
+/* ------------------------------------------------------------------ Summary page 2, alert settings */
+static void test_summary_pages_and_alert_rows(const char *root)
+{
+    boot(root);
+    ui_model_t *m = ui_app_model();
+    press(CC_BTN_R, 100);
+    run_ms(3000);
+    press(CC_BTN_R, 1200);
+    press(CC_BTN_L, 100);
+    press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100); /* Finish and save */
+    expect(cc_view()->state == CC_RS_SUMMARY && m->summary_page == 0, "the summary opens on its first page");
+    tap(120, 150);
+    expect(m->summary_page == 1 && shows(lv_screen_active(), "NORM POWER"), "a tap on the grid shows page 2");
+    press(CC_BTN_PWR, 100);
+    expect(m->summary_page == 0 && !ui_app_blank() && shows(lv_screen_active(), "AVG SPEED"),
+           "power turns the page after a ride, and does not blank");
+    press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100); /* DONE */
+    press(CC_BTN_L, 100); /* Menu */
+    for (int i = 0; i < 4; i++) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100); /* History */
+    press(CC_BTN_R, 100); /* the ride */
+    expect(ui_app_top() == SCR_SUMMARY && m->summary_page == 0, "History opens the summary on its first page");
+    press(CC_BTN_PWR, 100);
+    expect(m->summary_page == 1, "power turns the page from History");
+    tap(120, 150);
+    expect(m->summary_page == 0 && ui_app_top() == SCR_SUMMARY, "and a tap turns it back");
+    press(CC_BTN_L, 100);
+    press(CC_BTN_L, 100);
+    press(CC_BTN_L, 100);
+    expect(ui_app_top() == SCR_READY, "back on Ready");
+
+    press(CC_BTN_L, 100);
+    for (int i = 0; i < 6; i++) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100); /* Settings */
+    for (int i = 0; i < 4; i++) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    expect(ui_app_top() == SCR_SETTINGS && cc_view()->alert_cfg.sounds == 0, "Alert sounds turns off");
+    press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    expect(cc_view()->alert_cfg.drink_min == 20, "Drink reminder steps from 15 to 20 min");
+    press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    expect(cc_view()->alert_cfg.eat_kj == 400 && cc_view()->settings.autopause == 1, "Eat reminder steps from 300 to 400 kJ");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -324,6 +371,7 @@ int main(int argc, char **argv)
     test_hold_button(argv[1]);
     test_hold_touch(argv[1]);
     test_phone_waiting(argv[1]);
+    test_summary_pages_and_alert_rows(argv[1]);
     printf("%d failures\n", fails);
     return fails ? 1 : 0;
 }

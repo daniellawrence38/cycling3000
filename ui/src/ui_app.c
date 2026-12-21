@@ -326,6 +326,16 @@ static void summary_from_view(void)
     U.m.summary = v->summary.sum;
     U.m.summary_ride.start_local = v->summary.sum.start_ts + (uint32_t)(v->tz_min * 60);
     U.m.summary_uploaded = (v->summary.flags & CC_RIDE_UPLOADED) != 0;
+    U.m.summary_ftp = v->summary.ftp;
+    U.m.summary_has_score = v->summary.has_score;
+    U.m.summary_score = v->summary.score;
+}
+
+/* The summary's second page (QUESTIONS Q58): a tap on the grid or a short press of the power button. */
+static void summary_flip(void)
+{
+    U.m.summary_page = !U.m.summary_page;
+    U.dirty = 1;
 }
 
 /* ------------------------------------------------------------------ rendering */
@@ -406,7 +416,7 @@ static int list_len(ui_screen_id_t s)
     case SCR_WORKOUTS: return U.m.n_workouts;
     case SCR_ROUTES: return U.m.n_routes;
     case SCR_HISTORY: return U.m.n_rides;
-    case SCR_SETTINGS: return 6;
+    case SCR_SETTINGS: return 9;
     case SCR_SENSORS: return sensor_rows(&U.m, NULL, NULL, NULL);
     case SCR_ADD_SENSOR: return U.m.n_scan;
     case SCR_PROFILE: case SCR_MAX_HR: return 5;
@@ -501,6 +511,10 @@ static void activate(void)
                 m->summary_ride = m->rides[m->focus];
                 m->summary_uploaded = (mt.flags & CC_RIDE_UPLOADED) != 0;
                 m->summary_from_history = 1;
+                m->summary_ftp = mt.ftp;
+                m->summary_has_score = mt.has_score;
+                m->summary_score = mt.score;
+                m->summary_page = 0;
                 push(SCR_SUMMARY);
             }
         }
@@ -595,7 +609,14 @@ static void activate(void)
         case 3: s.autopause = !s.autopause; break;
         default: break;
         }
-        cc_cmd_settings(&s);
+        if (m->focus < 4) cc_cmd_settings(&s);
+        else if (m->focus < 7) { /* alerts and reminders, their own record (Q59, Q60) */
+            cc_alertcfg_t c = m->v.alert_cfg;
+            if (m->focus == 4) c.sounds = !c.sounds;
+            else if (m->focus == 5) c.drink_min = cc_drink_next(c.drink_min);
+            else c.eat_kj = cc_eat_next(c.eat_kj);
+            cc_cmd_alert_cfg(&c);
+        }
         break;
     }
     case SCR_CONFIRM:
@@ -668,7 +689,8 @@ static void gestures(void)
         if (U.blank) { U.blank = 0; continue; }
         switch (g.btn) {
         case CC_BTN_PWR:
-            if (ui_app_top() == SCR_READY) U.blank = !U.blank; /* short press blanks or wakes when stopped */
+            if (v->state == CC_RS_SUMMARY || ui_app_top() == SCR_SUMMARY) summary_flip();
+            else if (ui_app_top() == SCR_READY) U.blank = !U.blank; /* short press blanks or wakes when stopped */
             else focus_next();
             break;
         case CC_BTN_L: back(); break;
@@ -852,6 +874,10 @@ static void tap_xy(int16_t x, int16_t y)
         else if (y >= 226 && y < 280) cc_cmd_confirm_select(U.now, CC_CF_KEEP);
         return;
     }
+    if ((v->state == CC_RS_SUMMARY || (v->state == CC_RS_READY && ui_app_top() == SCR_SUMMARY)) && y >= 90) {
+        summary_flip(); /* the grid; the footer was handled above */
+        return;
+    }
     if (v->state == CC_RS_SUMMARY) return;
     ui_screen_id_t s = ui_app_top();
     int has_back = s == SCR_WORKOUT_DETAIL || s == SCR_ADD_SENSOR || s == SCR_POWER_METER || s == SCR_PROFILE || s == SCR_MAX_HR ||
@@ -998,6 +1024,7 @@ void ui_app_step(uint32_t now_ms)
     if (v->state != U.last_state) {
         if (v->state == CC_RS_READY && U.last_state != 0xFF) { reset_to(SCR_READY); ui_app_refresh_lists(); }
         if (v->state == CC_RS_RECORDING && U.last_state == CC_RS_READY) U.m.page = 0;
+        if (v->state == CC_RS_SUMMARY) U.m.summary_page = 0;
         /* A pause (by hand or auto-pause) shows Paused as always and closes the graph, so a resume
            returns to the ride page it was opened from. */
         if (v->state != CC_RS_RECORDING) U.graph = 0;

@@ -86,6 +86,9 @@ typedef struct {
     float map_x[128], map_y[128]; int map_n, map_ridden; float course_deg;
     struct { uint32_t start_m, len_m; } detail_climbs[8]; int detail_n_climbs;
     ui_ride_item_t summary_ride; cc_fit_summary_t summary; int summary_uploaded; int summary_from_history;
+    int summary_page;            /* 0 the board, 1 ride load and workout score (QUESTIONS Q58) */
+    uint16_t summary_ftp;        /* FTP the ride was saved with, 0 not known */
+    int summary_has_score; uint8_t summary_score;
     /* sensors */
     int pm_paired, hr_paired;
     char pm_name[24], pm_id4[8], hr_id4[8];
