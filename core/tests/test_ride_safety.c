@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cc700/altitude.h"
 #include "cc700/core.h"
 #include "cc700/util.h"
 #include "memfs.h"
@@ -325,6 +326,25 @@ static void test_hr_zero_is_no_reading(void)
     TEST_ASSERT_EQUAL_UINT8(150, V()->summary.sum.avg_hr);
 }
 
+/* A true 5 % road reads 5 % at any speed: the ring's entries are further apart than 10 m when fast. */
+static void test_gradient_at_speed(void)
+{
+    for (int mps = 2; mps <= 20; mps++) {
+        cc_alt_t a;
+        cc_alt_init(&a);
+        cc_alt_ride_start(&a);
+        float h = 100;
+        for (uint32_t s = 1; s <= 200; s++) {
+            h += (float)mps * 0.05f;
+            a.sum = h;
+            a.n = 1;
+            cc_alt_second(&a, 1, s * (uint32_t)mps * 100u, (uint32_t)mps * 1000u, 0, 0);
+        }
+        TEST_ASSERT_TRUE(a.grad_valid);
+        TEST_ASSERT_INT_WITHIN(1, 50, a.grad_x10);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -339,5 +359,6 @@ int main(void)
     RUN_TEST(test_fix_jitter_keeps_distance);
     RUN_TEST(test_lost_fix_stops_distance);
     RUN_TEST(test_hr_zero_is_no_reading);
+    RUN_TEST(test_gradient_at_speed);
     return UNITY_END();
 }
