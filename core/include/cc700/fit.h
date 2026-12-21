@@ -76,6 +76,10 @@ typedef struct {
     uint32_t avg_speed_mms;
     uint32_t records;
     uint16_t laps;
+    /* Ride load (QUESTIONS Q58), from the 1 s power in the records. Not written to the FIT file. */
+    int has_np;                 /* at least CC_NP_MIN_S seconds of power */
+    uint16_t np;                /* normalised power, W */
+    uint16_t work_kj;           /* 0 when has_power is 0 */
 } cc_fit_summary_t;
 
 typedef struct {

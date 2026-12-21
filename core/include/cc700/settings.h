@@ -77,6 +77,30 @@ int cc_profile_decode(const uint8_t *b, size_t len, cc_profile_t *p, uint32_t *s
 /* 1 if v is a storable max HR: CC_MAXHR_OFF or CC_MAXHR_MIN_BPM..CC_MAXHR_MAX_BPM. */
 int cc_max_hr_valid(int32_t v);
 
+/* ---------------------------------------------------------------- alert options (QUESTIONS Q59, Q60)
+ * Beeps and the eat and drink reminders, in their own two-slot pair for the same reason as the profile.
+ * Record: magic `CA`, version 1, seq u32, sounds u8, drink_min u8, eat_kj u16, CRC-32 of the preceding
+ * bytes (15 bytes). A longer record of version 1 is accepted and its extra bytes ignored. */
+#define CC_ALERTCFG_A "config/alerts.a"
+#define CC_ALERTCFG_B "config/alerts.b"
+#define CC_ALERTCFG_LEN 15
+
+typedef struct {
+    uint8_t sounds;     /* 1: alerts beep */
+    uint8_t drink_min;  /* minutes of riding between drink reminders: 0 (off), 10, 15, 20 or 30 */
+    uint16_t eat_kj;    /* kJ of work between eat reminders: 0 (off), 200, 300, 400 or 500 */
+} cc_alertcfg_t;
+
+void cc_alertcfg_defaults(cc_alertcfg_t *c);
+int cc_alertcfg_load(hal_fs_t *fs, cc_alertcfg_t *c, cc_slots_t *slots); /* as cc_settings_load */
+int cc_alertcfg_save(hal_fs_t *fs, const cc_alertcfg_t *c, cc_slots_t *slots);
+size_t cc_alertcfg_encode(const cc_alertcfg_t *c, uint32_t seq, uint8_t *out);
+int cc_alertcfg_decode(const uint8_t *b, size_t len, cc_alertcfg_t *c, uint32_t *seq);
+int cc_alertcfg_valid(const cc_alertcfg_t *c);
+/* The next value in each option's cycle, for the Settings screen. A value not in the list restarts it. */
+uint8_t cc_drink_next(uint8_t drink_min);
+uint16_t cc_eat_next(uint16_t eat_kj);
+
 /* ---------------------------------------------------------------- sensor bonds */
 #define CC_MAX_BONDS 4
 #define CC_BOND_NAME 24

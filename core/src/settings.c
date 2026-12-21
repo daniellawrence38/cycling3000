@@ -89,7 +89,7 @@ static int load_slots(hal_fs_t *fs, const char *a, const char *b, decode_fn dec,
                       cc_slots_t *slots)
 {
     uint8_t buf[SLOT_MAX];
-    union { cc_settings_t s; cc_bonds_t b; cc_profile_t p; } tmp[2];
+    union { cc_settings_t s; cc_bonds_t b; cc_profile_t p; cc_alertcfg_t a; } tmp[2];
     uint32_t seq[2];
     int ok[2];
     const char *paths[2] = {a, b};
@@ -204,6 +204,88 @@ int cc_profile_save(hal_fs_t *fs, const cc_profile_t *p, cc_slots_t *slots)
     uint32_t seq = slots->newest >= 0 ? slots->seq + 1 : 1;
     cc_profile_encode(p, seq, rec);
     return save_slots(fs, CC_PROFILE_A, CC_PROFILE_B, rec, CC_PROFILE_LEN, slots, seq);
+}
+
+/* ---------------------------------------------------------------- alert options */
+static const uint8_t DRINK_MIN[] = {0, 10, 15, 20, 30};
+static const uint16_t EAT_KJ[] = {0, 200, 300, 400, 500};
+#define N_DRINK (sizeof DRINK_MIN / sizeof DRINK_MIN[0])
+#define N_EAT (sizeof EAT_KJ / sizeof EAT_KJ[0])
+
+static int drink_idx(uint8_t v)
+{
+    for (size_t i = 0; i < N_DRINK; i++)
+        if (DRINK_MIN[i] == v) return (int)i;
+    return -1;
+}
+
+static int eat_idx(uint16_t v)
+{
+    for (size_t i = 0; i < N_EAT; i++)
+        if (EAT_KJ[i] == v) return (int)i;
+    return -1;
+}
+
+int cc_alertcfg_valid(const cc_alertcfg_t *c)
+{
+    return c->sounds <= 1 && drink_idx(c->drink_min) >= 0 && eat_idx(c->eat_kj) >= 0;
+}
+
+uint8_t cc_drink_next(uint8_t v) { return DRINK_MIN[(size_t)(drink_idx(v) + 1) % N_DRINK]; }
+uint16_t cc_eat_next(uint16_t v) { return EAT_KJ[(size_t)(eat_idx(v) + 1) % N_EAT]; }
+
+void cc_alertcfg_defaults(cc_alertcfg_t *c)
+{
+    memset(c, 0, sizeof *c);
+    c->sounds = 1;
+    c->drink_min = CC_FUEL_DRINK_DEFAULT;
+    c->eat_kj = CC_FUEL_EAT_DEFAULT;
+}
+
+size_t cc_alertcfg_encode(const cc_alertcfg_t *c, uint32_t seq, uint8_t *b)
+{
+    b[0] = 'C'; b[1] = 'A'; b[2] = 1;
+    cc_put_u32(b + 3, seq);
+    b[7] = c->sounds;
+    b[8] = c->drink_min;
+    cc_put_u16(b + 9, c->eat_kj);
+    cc_put_u32(b + 11, cc_crc32(b, 11));
+    return CC_ALERTCFG_LEN;
+}
+
+int cc_alertcfg_decode(const uint8_t *b, size_t len, cc_alertcfg_t *c, uint32_t *seq)
+{
+    if (len < CC_ALERTCFG_LEN || b[0] != 'C' || b[1] != 'A' || b[2] != 1 || cc_get_u32(b + 11) != cc_crc32(b, 11))
+        return 0;
+    *seq = cc_get_u32(b + 3);
+    c->sounds = b[7] ? 1 : 0;
+    c->drink_min = b[8];
+    c->eat_kj = cc_get_u16(b + 9);
+    /* Out of range falls back to the default rather than refusing the record, as settings do */
+    if (drink_idx(c->drink_min) < 0) c->drink_min = CC_FUEL_DRINK_DEFAULT;
+    if (eat_idx(c->eat_kj) < 0) c->eat_kj = CC_FUEL_EAT_DEFAULT;
+    return 1;
+}
+
+static int dec_alertcfg(const uint8_t *b, size_t len, void *out, uint32_t *seq)
+{
+    return cc_alertcfg_decode(b, len, out, seq);
+}
+
+int cc_alertcfg_load(hal_fs_t *fs, cc_alertcfg_t *c, cc_slots_t *slots)
+{
+    if (load_slots(fs, CC_ALERTCFG_A, CC_ALERTCFG_B, dec_alertcfg, c, sizeof *c, slots))
+        return 1;
+    cc_alertcfg_defaults(c);
+    return 0;
+}
+
+int cc_alertcfg_save(hal_fs_t *fs, const cc_alertcfg_t *c, cc_slots_t *slots)
+{
+    uint8_t rec[CC_ALERTCFG_LEN];
+    uint32_t seq = slots->newest >= 0 ? slots->seq + 1 : 1;
+    cc_alertcfg_encode(c, seq, rec);
+    return save_slots(fs, CC_ALERTCFG_A, CC_ALERTCFG_B, rec, CC_ALERTCFG_LEN, slots, seq);
 }
 
 /* ---------------------------------------------------------------- bonds */

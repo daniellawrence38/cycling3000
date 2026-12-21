@@ -29,6 +29,9 @@ typedef struct {
     uint8_t flags;              /* CC_RIDE_* (UPLOADED comes from the .up marker) */
     uint32_t size, crc32;       /* of the .fit file */
     cc_fit_summary_t sum;
+    uint16_t ftp;               /* FTP when the ride was saved, for its TSS; 0 not known (QUESTIONS Q58) */
+    int has_score;
+    uint8_t score;              /* workout score 0..100; not known after a recovery */
 } cc_ride_meta_t;
 
 #define CC_MAX_RIDES_LISTED 240

@@ -813,6 +813,68 @@ Default used: as built. Not verified on hardware: never run against the Volt fro
 Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
 Answer:
 
+### Q58 · workout score and ride load (Daniel's request) · open
+Question: On 21 December 2026 Daniel chose five features from a survey of current bike computers: a workout
+score with normalised power, TSS and kJ; beeps for alerts; eat and drink reminders; his own climbs and
+segments; and a headwind field. They are outside spec 0.5 and START-HERE rule 4; his request authorises them.
+This entry and Q59 to Q62 record what was built and the choices he did not make.
+- **Score, 0 to 100.** For every second of the workout the 3 s power earns full credit inside the step's
+  range, falling to none 15 % of the target outside it. Steps under 60 s are judged on their average power,
+  because the 3 s average cannot settle in them. The first 5 s of longer steps do not count (spec 7.6).
+  Warm-up, recovery and other steps below Z3 count a quarter as much as the work. Steps not ridden earn
+  nothing, so stopping halfway scores about half. No score if under half the ridden time had power.
+- **Load.** Normalised power is the usual 30 s rolling average to the fourth power, from the recorded 1 s
+  power; seconds without power are skipped. TSS uses the FTP when the ride was saved. kJ is the power sum.
+- **Where.** A second page on the ride summary, reached with the power button or a tap. The FIT file is
+  unchanged, because Intervals.icu works these out itself.
+- A ride recovered after a power cut has NP, TSS and kJ but no score.
+Options: as built; change any point.
+Default used: as built. The numbers are named constants in `provisional.h`.
+Answer:
+
+### Q59 · alert beeps (Daniel's request) · open
+Question: Alerts were visual only (spec 10.2). Daniel approved using the bell's buzzer frame (Q51) for them.
+- One beep: a turn 100 m away, a new workout step, workout complete, climb ahead, a segment starting or
+  finished. Two: eat or drink. Three: power meter lost, GPS lost, low battery, storage error.
+- Beeps are at least 0.5 s apart and use the bell's tone. A lap and the "next step" banner are silent.
+- Settings has an "Alert sounds" row, on by default. The bell works either way.
+Options: as built; a different tone from the bell, picked with `make fw-tonefind`; more or fewer alerts.
+Default used: as built. Only the frame approved in Q51 is sent.
+Answer:
+
+### Q60 · eat and drink reminders (Daniel's request) · open
+Question: When to remind, given that riding time says little about food and power says little about water.
+- **Drink** every 15 minutes of riding (Off, 10, 15, 20, 30). **Eat** every 300 kJ (Off, 200 to 500 by 100):
+  at the wheel 1 kJ is close to 1 kcal burned. A second without power counts as 60 % of FTP, so it still
+  works without a power meter.
+- Both count the ride timer, so not while paused. If both are due at once they share one banner. A
+  reminder waits for other banners to clear rather than being dropped.
+- No temperature adjustment. The only temperature on the unit is inside the case, in the sun.
+Options: as built; reminders off by default; grams of carbohydrate instead of kJ.
+Default used: as built, on.
+Answer:
+
+### Q61 · the rider's own climbs and segments (Daniel's request) · open
+Question: Climbs without a loaded route, and a gap to his best time, without a map or Strava.
+- The phone finds climbs in his past rides (barometric altitude, the same detection as routes) and he can
+  save any lap as a segment. The unit holds up to 40. Formats and matching rules: `docs/PROTOCOL-EXT.md`.
+- The unit announces a climb when it starts, not before: without a route it cannot know he will turn on to
+  it. Reviewers of other units complain about exactly those false alarms.
+- While one is active the Climb page shows it instead of the route's climb, with the gap to his best.
+Options: as built; announce ahead as well.
+Default used: as built.
+Answer:
+
+### Q62 · headwind (Daniel's request) · open
+Question: The unit has no wind sensor, so the wind is a forecast.
+- The phone fetches hourly wind from Open-Meteo (free, no key) for its position rounded to about 1 km, and
+  sends 24 hours to the unit. It works with the phone off afterwards. A switch in the app turns it off.
+- The unit shows the part of the wind along the direction of travel: an arrow and km/h. Forecast wind is at
+  10 m, so what he feels at bar height will be less; the number is not scaled.
+Options: as built; scale to rider height; another weather service.
+Default used: as built. Unverified: the live service, which this environment cannot reach.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)

@@ -29,6 +29,27 @@
  * loudest by ear with the tone finder build (Daniel, 6 December 2026, Q56). */
 #define CC_BELL_TONE           0x10
 
+/* Alert beeps (Daniel's request, 21 December 2026; QUESTIONS Q59), on the same stock buzzer frame and the
+ * same loudest tone as the bell. The number of beeps says what it is: 1 something on the road or in the
+ * workout, 2 eat or drink, 3 something is wrong. The gap must stay above hal_nrf_buzzer's 300 ms limit. */
+#define CC_ALERT_TONE          CC_BELL_TONE
+#define CC_BEEP_GAP_MS         500
+#define CC_BEEPS_INFO          1
+#define CC_BEEPS_FUEL          2
+#define CC_BEEPS_WARN          3
+#define CC_TURN_BEEP_M         100  /* as the banner tile turning blue (spec 8.2) */
+
+/* Eat and drink reminders (Q60). Work is counted from power; a second without power counts as this share
+ * of FTP, so a ride without a power meter is still reminded. */
+#define CC_FUEL_NOPOWER_PCT    60
+#define CC_FUEL_DRINK_DEFAULT  15   /* minutes; 0 is off */
+#define CC_FUEL_EAT_DEFAULT    300  /* kJ; 0 is off */
+
+/* Workout score (Q58): credit falls from 1 at the edge of the range to 0 this far outside it, as a
+ * percentage of the middle of the range. Easy steps (target below Z3) count this much. */
+#define CC_SCORE_FALLOFF_PCT   15
+#define CC_SCORE_EASY_PCT      25
+
 /* Sensors (brief 5.1, spec 10.7) */
 #define CC_FIX_FRESH_MS        1500 /* a fix this recent is the current second's: 1 Hz fixes jitter around it */
 #define CC_POWER_STALE_MS      2000 /* an empty second reuses the previous bin if the last sample is this recent */
@@ -66,6 +87,7 @@
 /* Libraries (spec 7.3, 8.1) */
 #define CC_MAX_WORKOUTS        20
 #define CC_MAX_ROUTES          10
+#define CC_MAX_SEGMENTS        40   /* the rider's own climbs and segments (Q61) */
 
 /* Low battery thresholds (spec 10.2) */
 #define CC_LOWBATT_1_PCT       15

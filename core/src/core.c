@@ -21,6 +21,8 @@ typedef struct {
     cc_slots_t slots;
     cc_profile_t prof;            /* max HR (QUESTIONS Q47), in its own two-slot record */
     cc_slots_t prof_slots;
+    cc_alertcfg_t acfg;           /* beeps, eat and drink (QUESTIONS Q59, Q60) */
+    cc_slots_t acfg_slots;
     /* sensors */
     cc_sensors_t sens;
     cc_sens_state_t fw_state[4];  /* by kind: 1 power, 2 heart rate, 3 trainer */
@@ -243,6 +245,7 @@ int cc_init(hal_fs_t *fs, uint32_t now_ms)
     S.battery = -1;
     cc_settings_load(fs, &S.set, &S.slots);
     cc_profile_load(fs, &S.prof, &S.prof_slots);
+    cc_alertcfg_load(fs, &S.acfg, &S.acfg_slots);
     int recovered = cc_store_boot(fs);
     if (!id_zero(S.set.workout_id) && load_workout(S.set.workout_id) != 0)
         memset(S.set.workout_id, 0, 8);
@@ -689,6 +692,15 @@ int cc_cmd_settings(const cc_settings_t *s)
     S.set.units = s->units < CC_UNITS_N ? s->units : S.set.units;
     S.set.autopause = s->autopause ? 1 : 0;
     return cc_settings_save(S.fs, &S.set, &S.slots);
+}
+
+int cc_cmd_alert_cfg(const cc_alertcfg_t *c)
+{
+    if (!cc_alertcfg_valid(c))
+        return -2;
+    S.acfg = *c;
+    cc_alertcfg_save(S.fs, &S.acfg, &S.acfg_slots); /* as max HR: it holds even if the save fails */
+    return 0;
 }
 
 int cc_cmd_load_workout(const uint8_t id[8])
@@ -1162,6 +1174,7 @@ static void fill_view(uint32_t now_ms)
     v->ftp = S.set.ftp;
     v->max_hr = S.prof.max_hr;
     v->settings = S.set;
+    v->alert_cfg = S.acfg;
     v->ride_id = S.ride_id;
     v->saved_seq = S.saved_seq;
     v->saved_ride_id = S.summary.ride_id;

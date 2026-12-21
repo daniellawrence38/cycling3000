@@ -18,8 +18,11 @@ typedef enum {
     CC_AL_GPSLOST,
     CC_AL_LOWBATT,
     CC_AL_COMPLETE,
+    CC_AL_SEGDONE,     /* a segment finished: its time and gap (QUESTIONS Q61) */
     CC_AL_CLIMBAHEAD,
+    CC_AL_SEGSTART,    /* one of the rider's climbs or segments started (Q61) */
     CC_AL_NEXTSTEP,
+    CC_AL_FUEL,        /* eat or drink (Q60) */
     CC_AL_LAP,         /* lowest */
 } cc_alert_id_t;
 
