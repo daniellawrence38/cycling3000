@@ -172,6 +172,9 @@ void ui_app_refresh_lists(void)
     static uint32_t ids[300];
     int n = cc_rides_list(U.fs, ids, 300);
     U.m.rides_total = n;
+    U.m.rides_waiting = 0;
+    for (int i = 0; i < n; i++) /* every ride on the unit, not only the rows History keeps */
+        U.m.rides_waiting += !cc_ride_uploaded(U.fs, ids[i]);
     U.m.n_rides = 0;
     int tz = U.m.v.settings.tz_min * 60;
     for (int i = n - 1; i >= 0 && U.m.n_rides < UI_MAX_LIST; i--) {

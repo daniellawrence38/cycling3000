@@ -704,7 +704,8 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
     const char *hint;
     if (m->phone == UI_PHONE_CONNECTED) {
         ui_caps(r, 8, 125, 0, LV_TEXT_ALIGN_LEFT, "LAST SYNC");
-        ui_text(r, 232, 110, 0, 43, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, m->last_sync);
+        ui_text(r, 232, 110, 0, 43, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0,
+                m->last_sync[0] ? m->last_sync : "--"); /* the unit records no sync time */
         ui_hline(r, 0, 153, 240, C_DIV);
         ui_caps(r, 8, 169, 0, LV_TEXT_ALIGN_LEFT, "RIDES WAITING");
         snprintf(t, sizeof t, "%d", m->rides_waiting);

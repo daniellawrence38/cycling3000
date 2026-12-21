@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cc700/store.h"
 #include "dirfs.h"
 #include "ui.h"
 
@@ -269,6 +270,46 @@ static void test_hold_touch(const char *root)
     expect(ui_app_top() == SCR_PROFILE && ftp_edit() == f0, "touch: a hold off the steppers does nothing");
 }
 
+/* ------------------------------------------------------------------ Phone: rides waiting */
+/* The label on the active screen whose text is s */
+static int shows(lv_obj_t *o, const char *s)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && !strcmp(lv_label_get_text(o), s)) return 1;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
+        if (shows(lv_obj_get_child(o, (int32_t)i), s)) return 1;
+    return 0;
+}
+
+static void save_ride(void)
+{
+    press(CC_BTN_R, 100);
+    run_ms(3000);
+    press(CC_BTN_R, 1200);
+    press(CC_BTN_L, 100);
+    press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100); /* Finish and save */
+    press(CC_BTN_R, 100); /* DONE */
+    run_ms(2000);
+}
+
+static void test_phone_waiting(const char *root)
+{
+    boot(root);
+    ui_model_t *m = ui_app_model();
+    save_ride();
+    save_ride();
+    press(CC_BTN_L, 100);
+    for (int i = 0; i < 5; i++) press(CC_BTN_PWR, 100);
+    press(CC_BTN_R, 100);
+    expect(ui_app_top() == SCR_PHONE && m->rides_total == 2, "on Phone with two rides saved");
+    expect(m->rides_waiting == 2 && shows(lv_screen_active(), "2"), "phone: both rides are waiting");
+    expect(shows(lv_screen_active(), "--"), "phone: an unknown last sync shows --");
+    cc_ride_mark(fs, m->rides[0].ride_id, 1);
+    ui_app_refresh_lists(); /* the firmware does this when the phone's RIDE_MARK moves lib_changes */
+    step();
+    expect(m->rides_waiting == 1 && shows(lv_screen_active(), "1"), "phone: a ride marked uploaded is not waiting");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -282,6 +323,7 @@ int main(int argc, char **argv)
     test_keep_forget(argv[1]);
     test_hold_button(argv[1]);
     test_hold_touch(argv[1]);
+    test_phone_waiting(argv[1]);
     printf("%d failures\n", fails);
     return fails ? 1 : 0;
 }
