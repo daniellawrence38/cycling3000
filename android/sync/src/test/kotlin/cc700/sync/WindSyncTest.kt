@@ -93,6 +93,26 @@ class WindSyncTest {
         assertEquals(1, server.requestCount) // nothing is asked for a unit that cannot take it
     }
 
+    @Test fun aFailedTryIsRepeatedInFiveMinutesAndTheLastPositionStandsIn() = runBlocking {
+        session.connect()
+        here = null
+        wind.tick()
+        here = Pt(-319500000, 1158600000)
+        server.enqueue(forecast())
+        now = t0 + 299
+        wind.tick() // not due yet
+        assertEquals(0, server.requestCount)
+        now = t0 + 300
+        wind.tick()
+        assertEquals(1, fake.windSets)
+        here = null // the app went to the background
+        server.enqueue(forecast())
+        now = t0 + 300 + 3600
+        wind.tick()
+        assertEquals(2, fake.windSets)
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun switchedOffClearsOnce() = runBlocking {
         session.connect()
         on = false

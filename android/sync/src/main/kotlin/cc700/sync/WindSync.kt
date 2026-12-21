@@ -16,7 +16,8 @@ import kotlinx.coroutines.withContext
 /**
  * Keeps the unit's wind forecast fresh (QUESTIONS Q62): on connect and every 30 minutes while connected,
  * also while it records. The position and the forecast are fetched away from [unitThread]; only the send
- * runs on it. Without a position or a network it does nothing, quietly.
+ * runs on it. Without a network it does nothing, quietly, and tries again in 5 minutes. Android gives an
+ * app in the background no position, so the last one used stands in until there is a new one.
  */
 class WindSync(
     private val unit: UnitSession,
@@ -32,30 +33,31 @@ class WindSync(
 
     private val one = Mutex()
     private var cached: Cached? = null
-    @Volatile private var lastRunS: Long? = null
+    private var lastAt: Pt? = null
+    @Volatile private var dueS: Long? = null
     @Volatile private var cleared = false
 
     /** Makes the next [tick] refresh: after a connect, or when the setting changes. */
     fun reset() {
-        lastRunS = null
+        dueS = null
         cleared = false
     }
 
     /** Call every few seconds: refreshes when one is due. */
     suspend fun tick() {
         if (!unit.connected) {
-            lastRunS = null
+            dueS = null
             return
         }
-        val last = lastRunS
-        if (last == null || nowS() - last >= REFRESH_S) refresh()
+        val due = dueS
+        if (due == null || nowS() >= due) refresh()
     }
 
     /** Returns true if a forecast (or, switched off, an empty one) was sent. */
     suspend fun refresh(): Boolean = one.withLock {
         val caps = unit.status.value.caps
         if (!unit.connected || caps == null || !caps.wind) return false
-        lastRunS = nowS()
+        dueS = nowS() + RETRY_S
         try {
             if (!enabled()) {
                 if (cleared) return false
@@ -63,7 +65,8 @@ class WindSync(
                 cleared = true
                 return true
             }
-            val here = position() ?: return false
+            val here = position() ?: lastAt ?: return false
+            lastAt = here
             val old = cached
             val forecast = if (old != null && nowS() - old.fetchedS < REUSE_S && haversineM(old.at, here) < REUSE_M) {
                 old.forecast
@@ -77,6 +80,7 @@ class WindSync(
             if (!enabled()) return false
             withContext(unitThread) { unit.windSet(payload) }
             cleared = false
+            dueS = nowS() + REFRESH_S
             true
         } catch (e: CancellationException) {
             throw e
@@ -87,6 +91,7 @@ class WindSync(
 
     private companion object {
         const val REFRESH_S = 30 * 60L
+        const val RETRY_S = 5 * 60L
         const val REUSE_S = 60 * 60L
         const val REUSE_M = 10_000.0
     }
