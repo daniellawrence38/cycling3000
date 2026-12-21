@@ -1314,3 +1314,31 @@ from the unit.
    Volt's floor was about −3 % on the bench).
 2. Load a workout and ride a few steps: ERG should follow each step.
 3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
+
+## Review fixes: ride safety, confirm buttons, sync · 21 December 2026
+
+Daniel asked for a review of the project, then for its bugs to be fixed. No new features.
+
+**What changed.**
+- **Discard ride? discarded on KEEP.** A tap on the KEEP RIDE button sent DISCARD (the header's back button is
+  first in the focus order), and a tap on the footer's KEEP activated whichever button had the focus. Both
+  now keep the ride. The same footer tap on Forget sensor and Forget phone is fixed too.
+- **Saving and recovery.** A power cut at any step leaves the ride recoverable, once, with its true times.
+  A disk error no longer stops the recording (the file is opened again), a finish the disk refuses is
+  retried, and a `.fit.rec` stranded by earlier firmware is recovered at boot.
+- **Timing.** A stalled loop no longer adds 49 days or raises false lost alerts; fixes that arrive near the
+  second boundary keep their distance and position.
+- **Values.** Gradient uses the distance really covered (E10). A heart rate of 0 is no reading.
+- **UI.** Held steppers repeat (Q23). The Phone screen counts the rides waiting; LAST SYNC shows `--`,
+  because the unit records no sync time.
+- **App.** One bad ride no longer stops the others being fetched or uploaded; a reply that is not a list no
+  longer counts as "no duplicate"; ride files are synced before they are renamed; a shared file is not
+  imported again on rotation.
+- **Firmware.** BLE notify retries wait a whole tick (the 2 ms delay was 0 ticks at 100 Hz).
+
+**Tests added.** `test_ride_safety` (the power cut at every disk operation of a finish and again at every one
+of the recovery after it, sticky disk errors, read errors, stalls, jitter), `ui_input` (confirm buttons, held
+steppers, Phone screen), and cases in `RideSyncTest` and `HttpTest`. Each failed before its fix.
+
+**Not verified.** Nothing here has run on the unit. The firmware was not compiled (no ESP-IDF): run
+`make fw-build` before flashing.
