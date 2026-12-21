@@ -161,14 +161,26 @@ class RideSync(
             return UploadPass(0, 0, 0, false, true)
         }
         for (r in queue) {
-            val data = uploadBytes(r)
-            if (data == null) {
-                put(r.copy(state = RideState.FAILED, message = "The ride file is missing on the phone. Sync again."))
+            // Whatever goes wrong with one ride must not hold back the rides behind it.
+            val res = try {
+                val data = uploadBytes(r)
+                if (data == null) {
+                    put(r.copy(state = RideState.FAILED, message = "The ride file is missing on the phone. Sync again."))
+                    failed++
+                    continue
+                }
+                val start = fitStartUtc(data) ?: r.startUtc
+                client.upload(data, uploadName(start), start)
+            } catch (e: FitFormatException) {
+                put(r.copy(state = RideState.FAILED, message = "The ride file on the phone is damaged (${e.message}). " +
+                    "Sync again; if it still fails, delete the ride from history and sync."))
+                failed++
+                continue
+            } catch (e: Exception) {
+                put(r.copy(state = RideState.FAILED, message = "Upload failed: ${e.message ?: e.javaClass.simpleName}"))
                 failed++
                 continue
             }
-            val start = fitStartUtc(data) ?: r.startUtc
-            val res = client.upload(data, uploadName(start), start)
             val tried = r.copy(attempts = r.attempts + 1)
             when (res) {
                 is UploadResult.Uploaded -> { done(tried, res.activityId, "Uploaded"); up++ }
@@ -180,7 +192,8 @@ class RideSync(
                     break
                 }
                 is UploadResult.RetryLater -> {
-                    put(tried.copy(message = if (res.code > 0) "Will retry (HTTP ${res.code})" else "Will retry (no connection)"))
+                    val why = res.reason ?: if (res.code > 0) "HTTP ${res.code}" else "no connection"
+                    put(tried.copy(message = "Will retry ($why)"))
                     retry = true
                 }
                 is UploadResult.Failed -> { put(tried.copy(state = RideState.FAILED, message = res.message)); failed++ }

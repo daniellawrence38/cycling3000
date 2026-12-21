@@ -23,6 +23,7 @@ class RideSyncTest {
     private lateinit var store: MemoryRideStore
     private lateinit var sync: RideSync
     private val files = MemoryBlobStore()
+    private var http = OkHttpClient()
 
     private class FakeConnector(val unit: FakeUnit) : Connector {
         var reachable = true
@@ -54,7 +55,7 @@ class RideSyncTest {
         session = UnitSession(connector, MemoryPairingStore(PairedUnit("CC700-FAKE", "fake")), nowS = { T0 }, tzMin = { 480 })
         store = MemoryRideStore()
         sync = RideSync(session, store, files) {
-            key?.let { k -> IntervalsClient(OkHttpClient(), { k }, server.url("/")) }
+            key?.let { k -> IntervalsClient(http, { k }, server.url("/")) }
         }
     }
 
@@ -250,6 +251,46 @@ class RideSyncTest {
         assertEquals(1, connector.rideOpens)
         assertFalse(session.connected)
         assertTrue(sync.rides.value.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ one bad upload must not block the rest
+    private fun assertSecondUploaded() {
+        server.enqueue(empty()); server.enqueue(posted())
+        val p = sync.uploadPending()
+        assertEquals(1, p.failed)
+        assertEquals(1, p.uploaded)
+        assertEquals(RideState.FAILED, state(T0).state)
+        assertEquals(RideState.UPLOADED, state(T0 + 7200).state)
+    }
+
+    @Test fun emptyStoredFileFailsOnlyThatRide() {
+        addRide(T0); addRide(T0 + 7200)
+        session.connect(); sync.fetchNew()
+        files.write(state(T0).fileName, ByteArray(0))
+        assertSecondUploaded()
+        assertTrue(state(T0).message.contains("damaged"), state(T0).message)
+    }
+
+    @Test fun unexpectedClientExceptionFailsOnlyThatRide() {
+        addRide(T0); addRide(T0 + 7200)
+        session.connect(); sync.fetchNew()
+        var first = true
+        http = OkHttpClient.Builder().addInterceptor { chain ->
+            if (first) { first = false; throw IllegalStateException("boom") }
+            chain.proceed(chain.request())
+        }.build()
+        assertSecondUploaded()
+        assertTrue(state(T0).message.contains("boom"), state(T0).message)
+    }
+
+    @Test fun unreadableDuplicateCheckReplyWaitsAndSaysWhy() {
+        addRide(T0)
+        session.connect(); sync.fetchNew()
+        server.enqueue(MockResponse().setBody("<html>maintenance</html>"))
+        assertTrue(sync.uploadPending().retryLater)
+        assertEquals(1, server.requestCount)
+        assertEquals(RideState.WAITING, state(T0).state)
+        assertTrue(state(T0).message.contains("duplicate check"), state(T0).message)
     }
 
     // ------------------------------------------------------------------ damaged files on the phone
