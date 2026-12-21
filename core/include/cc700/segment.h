@@ -73,6 +73,8 @@ typedef struct {
     int prev_have;                   /* the previous usable fix */
     uint32_t prev_ms;
     int32_t prev_lat, prev_lon;
+    int32_t from_lat, from_lon;      /* a fix 15 m or more back ... */
+    int32_t head_lat, head_lon;      /* ... and the way the rider came from it: GNSS noise does not turn it */
 } cc_seglib_t;
 
 void cc_seglib_init(cc_seglib_t *l);

@@ -322,6 +322,23 @@ static void test_return_leg_does_not_start(void)
     TEST_ASSERT_EQUAL_INT(0, n_efforts);
 }
 
+/* A line with a spur out and back along the same road: both legs are equally near every fix, so the
+   way the rider is going says which one he is on. */
+static void test_spur_on_the_same_road(void)
+{
+    static const pt_t spur[] = {{0, 0}, {0, 200}, {103, 200}, {0, 200}, {0, 500}};
+    static const pt_t ride_[] = {{0, -100}, {0, 200}, {103, 200}, {0, 200}, {0, 700}};
+    add("Spur", CC_SG_SEGMENT, spur, N(spur), 0);
+    for (int noisy = 0; noisy < 2; noisy++)
+        for (int v = 3; v <= 11; v += 2) {
+            begin();
+            cc_seglib_reset(lib);
+            lib->prev_have = 0;
+            ride_gap(ride_, N(ride_), v + 0.3, noisy ? 3 : 0, 0, 0);
+            TEST_ASSERT_EQUAL_INT(1, n_efforts);
+        }
+}
+
 static void test_gate_width_and_angle(void)
 {
     add("Line", CC_SG_SEGMENT, LINE, 2, 0);
@@ -618,6 +635,7 @@ int main(void)
     RUN_TEST(test_curved_and_noisy);
     RUN_TEST(test_hill_repeats);
     RUN_TEST(test_return_leg_does_not_start);
+    RUN_TEST(test_spur_on_the_same_road);
     RUN_TEST(test_gate_width_and_angle);
     RUN_TEST(test_gps_gaps);
     RUN_TEST(test_stop_inside_counts);
