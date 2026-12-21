@@ -161,6 +161,10 @@ lv_obj_t *ui_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const ch
 #define UI_RIDE_UNIT_COLOR  C_STATUS
 lv_obj_t *ui_ride_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const char *s);
 
+/* Headwind (QUESTIONS Q62): the arrow points where the wind blows with travel up, in 45 degree steps. */
+uint32_t ui_wind_color(int32_t head_x10);
+void ui_wind_arrow(lv_obj_t *p, int x, int y, int size, int rel_deg, uint32_t color);
+int ui_wind_value(int32_t x10, int miles);
 void ui_status(lv_obj_t *root, const ui_model_t *m);
 void ui_header36(lv_obj_t *root, int y, const char *title, const char *right);
 /* 44 px header with a back button and optional kebab (both focusable). */

@@ -121,7 +121,8 @@ static int obj_cb(void *ctx, const hal_dirent_t *e)
 {
     (void)ctx;
     size_t n = strlen(e->name);
-    if (n != 20 || !ui_big_mem()) return 0;
+    /* segments (.cg1) have no list on the unit: not worth reading */
+    if (n != 20 || !strcmp(e->name + 16, ".cg1") || !ui_big_mem()) return 0;
     char p[96];
     snprintf(p, sizeof p, "objects/%s", e->name);
     hal_file_t f = U.fs->open(U.fs, p, HAL_FS_READ);
