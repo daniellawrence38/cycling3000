@@ -199,7 +199,7 @@ data class Effort(val startMs: Long, val durationMs: Long, val pointTimesDs: Lis
 
 private class Gate(val x: Double, val y: Double, val dx: Double, val dy: Double) {
     /** Fraction of the step P0 to P1 at which the gate is crossed, or null. */
-    fun crossing(x0: Double, y0: Double, x1: Double, y1: Double): Double? {
+    fun crossing(x0: Double, y0: Double, x1: Double, y1: Double, headX: Double, headY: Double): Double? {
         val s0 = (x0 - x) * dx + (y0 - y) * dy
         val s1 = (x1 - x) * dx + (y1 - y) * dy
         if (!(s0 < 0 && s1 >= 0)) return null
@@ -207,9 +207,10 @@ private class Gate(val x: Double, val y: Double, val dx: Double, val dy: Double)
         val cx = x0 + f * (x1 - x0) - x
         val cy = y0 + f * (y1 - y0) - y
         if (cx * cx + cy * cy > 25.0 * 25.0) return null
-        /* Within 60 degrees of the gate's direction. */
-        val step = sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
-        return if ((s1 - s0) / step >= 0.5) f else null
+        /* Within 60 degrees of the gate's direction, by this step or by the heading: slowly, one step is
+           mostly noise. */
+        fun along(vx: Double, vy: Double) = (vx != 0.0 || vy != 0.0) && vx * dx + vy * dy >= 0.5 * sqrt(vx * vx + vy * vy)
+        return if (along(x1 - x0, y1 - y0) || along(headX, headY)) f else null
     }
 }
 
@@ -243,8 +244,16 @@ fun matchSegment(points: List<Pt>, track: List<Fix>): List<Effort> {
     val histT = ArrayList<Double>()
     val histPos = ArrayList<Double>()
 
-    /* Updates pos from the nearest point of the line within [lo, hi] metres along it; false if that
-       is more than 40 m from (x, y). */
+    /* The rider's heading, from fixes at least 15 m apart. */
+    var headX = 0.0
+    var headY = 0.0
+    var fromX = 0.0
+    var fromY = 0.0
+
+    /* Updates pos to where the rider is within [lo, hi] metres along the line; false if nothing there is
+       within 40 m of (x, y). Each piece offers its nearest point; distance, how far that is from the last
+       position, and running against the rider's heading all count against it. On a road ridden out and
+       back two places are near every fix, and this is what tells them apart. */
     fun locate(x: Double, y: Double, lo: Double, hi: Double): Boolean {
         var best = Double.MAX_VALUE
         var at = 0.0
@@ -258,12 +267,15 @@ fun matchSegment(points: List<Pt>, track: List<Fix>): List<Effort> {
             val ex = px[i] + f * sx - x
             val ey = py[i] + f * sy - y
             val d = sqrt(ex * ex + ey * ey)
-            if (d < best) {
-                best = d
-                at = cum[i] + f * l
+            if (d > 40.0) continue
+            val here = cum[i] + f * l
+            val score = d + abs(here - pos) / 5.0 + if (sx * headX + sy * headY < 0) 20.0 else 0.0
+            if (score < best) {
+                best = score
+                at = here
             }
         }
-        if (best > 40.0) return false
+        if (best == Double.MAX_VALUE) return false
         pos = at
         return true
     }
@@ -305,9 +317,18 @@ fun matchSegment(points: List<Pt>, track: List<Fix>): List<Effort> {
         }
         val x1 = plane.x(lon)
         val y1 = plane.y(lat)
+        if (have && t1 <= t0) continue
+        if (!have) {
+            fromX = x1
+            fromY = y1
+        } else if ((x1 - fromX) * (x1 - fromX) + (y1 - fromY) * (y1 - fromY) >= 15.0 * 15.0) {
+            headX = x1 - fromX
+            headY = y1 - fromY
+            fromX = x1
+            fromY = y1
+        }
         if (have) {
             val dt = t1 - t0
-            if (dt <= 0) continue
             val gapOk = dt <= 3000
             if (active) {
                 val on = locate(x1, y1, pos - 50.0, pos + 150.0 + 30.0 * (dt / 1000.0))
@@ -321,7 +342,7 @@ fun matchSegment(points: List<Pt>, track: List<Fix>): List<Effort> {
                 }
                 histT += t1.toDouble()
                 histPos += posMax
-                val f = if (gapOk) end.crossing(x0, y0, x1, y1) else null
+                val f = if (gapOk) end.crossing(x0, y0, x1, y1, headX, headY) else null
                 if (f != null && posMax >= len - 60.0) {
                     out += effort(t0 + f * dt)
                     active = false
@@ -330,7 +351,7 @@ fun matchSegment(points: List<Pt>, track: List<Fix>): List<Effort> {
                 }
             }
             if (!active && gapOk) {
-                val f = start.crossing(x0, y0, x1, y1)
+                val f = start.crossing(x0, y0, x1, y1, headX, headY)
                 if (f != null) {
                     active = true
                     startT = t0 + f * dt

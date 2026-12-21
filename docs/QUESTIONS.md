@@ -868,6 +868,11 @@ Question: Climbs without a loaded route, and a gap to his best time, without a m
 - The unit announces a climb when it starts, not before: without a route it cannot know he will turn on to
   it. Reviewers of other units complain about exactly those false alarms.
 - While one is active the Climb page shows it instead of the route's climb, with the gap to his best.
+- Climbs come only from rides with barometric altitude; a ride recovered after a power cut finds none but still
+  counts against the ones known. The unit's set is made equal to the phone's, so a phone with the app newly
+  installed empties the unit at its first sync.
+- A better time ridden is kept in the unit's memory until the phone sends it back; a restart before that shows the
+  old best again. The ride itself is not affected.
 Options: as built; announce ahead as well.
 Default used: as built.
 Answer:
@@ -878,6 +883,9 @@ Question: The unit has no wind sensor, so the wind is a forecast.
   sends 24 hours to the unit. It works with the phone off afterwards. A switch in the app turns it off.
 - The unit shows the part of the wind along the direction of travel: an arrow and km/h. Forecast wind is at
   10 m, so what he feels at bar height will be less; the number is not scaled.
+- It sits in the status bar of every ride page. A larger one on the map was tried and taken out: it covered the
+  road ahead after a right turn.
+- Android gives an app in the background no position, so the last one used stands in.
 Options: as built; scale to rider height; another weather service.
 Default used: as built. Unverified: the live service, which this environment cannot reach.
 Answer:

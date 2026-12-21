@@ -1347,3 +1347,33 @@ are clean.
 
 **Not verified.** Nothing here has run on the unit or on a phone; the instrumented Android tests were
 compiled but not run.
+
+## Ride load, beeps, reminders, segments, headwind · 21 December 2026
+
+Daniel chose five features from a survey of current bike computers (Q58 to Q62, each with the choices made for him).
+
+**What exists.**
+- **Core:** `load.c` (NP, TSS, kJ), `score.c` (workout score), `fuel.c` (eat and drink), `segment.c` (CG1 and the live
+  matcher), `wind.c`, and a beep queue in `core.c`. NP, kJ, FTP and score use spare bytes of the ride's `.meta`; FIT
+  files are unchanged. A third settings pair, `config/alerts.a/.b`, holds the beeps and reminders.
+- **Link:** CAPS_GET, WIND_SET and object kind 3, in `docs/PROTOCOL-EXT.md`. A unit without them is left alone.
+- **UI:** a second summary page, three Settings rows, segments on the Climb page, the wind arrow in the status bar.
+- **App:** climbs found in rides, laps saved as segments, best times, their sync, the forecast, and a "Climbs and
+  segments" screen under Routes. The app can now also connect while the unit records.
+- **Tools:** `tools/segments/segref.py`, a third matcher written from the document, makes the fixtures that the C and
+  Kotlin tests share. It showed that a lap out and back on one road matched nothing under the first version of the
+  rules, and that the gates missed starts at climbing speed; both rules were changed before release.
+
+**Verified.** Host tests 36 of 36 plain and 33 of 33 under ASan and UBSan, layout lint 97 scenarios, 31 tool tests, the
+reference vectors, and 151 JVM tests. `SimunitSegmentFlowTest` runs the whole loop against the real core: a ride is
+recorded and fetched, the app times a segment in it, the unit takes it, rides it again and announces the same time.
+The firmware app builds for the ESP32-S3 without warnings (1,437,280 bytes; cmake and ninja in a scratch copy, not
+`make fw-build`), and `:app:assembleDebug` is clean.
+
+**Not verified.** Nothing has run on the unit or a phone. The live Open-Meteo service cannot be reached from here.
+
+**Daniel's checks:**
+1. Settings on the unit: change Alert sounds, Drink reminder and Eat reminder, restart, and see that they held.
+2. Set Drink reminder to 10 min and ride: one banner and two beeps at 10:00. Say if the tone is too loud or too soft.
+3. Sync the app, open Routes, Climbs and segments: known hills should be there. Ride one and compare the times.
+4. With the phone connected outside, the wind arrow should appear once moving. Compare it with a weather app.

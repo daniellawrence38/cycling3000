@@ -38,6 +38,7 @@ class Matcher:
         j = next((j for j in range(n - 2, -1, -1) if self.L - self.cum[j] >= 20), 0)
         self.ds, self.de = self.unit(self.p[0], self.p[i]), self.unit(self.p[j], self.p[-1])
         self.prev, self.active, self.efforts = None, False, []
+        self.anchor, self.head = None, None
 
     def xy(self, q):
         return ((q[1] - self.o[1]) * K * self.cl, (q[0] - self.o[0]) * K)
@@ -47,8 +48,7 @@ class Matcher:
         d = math.dist(a, b)
         return ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
 
-    @staticmethod
-    def cross(g, d, a, b):
+    def cross(self, g, d, a, b):
         """Fraction of the step a to b at which gate (g, d) is crossed, or None."""
         sa = (a[0] - g[0]) * d[0] + (a[1] - g[1]) * d[1]
         sb = (b[0] - g[0]) * d[0] + (b[1] - g[1]) * d[1]
@@ -58,10 +58,12 @@ class Matcher:
         c = (a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]))
         if math.dist(c, g) > 25:
             return None
-        return f if (sb - sa) / math.dist(a, b) >= 0.5 else None  # cos 60 degrees
+        ways = [(b[0] - a[0], b[1] - a[1])] + ([self.head] if self.head else [])
+        return f if any(w[0] * d[0] + w[1] * d[1] >= 0.5 * math.hypot(*w) for w in ways) else None  # cos 60
 
     def nearest(self, q, lo, hi):
-        best = (1e9, 0.0)
+        """The position along the line with the lowest score, or None if nothing is within 40 m."""
+        best = None
         for i in range(len(self.p) - 1):
             a, b, ln = self.p[i], self.p[i + 1], self.cum[i + 1] - self.cum[i]
             if self.cum[i + 1] < lo or self.cum[i] > hi or ln == 0:
@@ -69,8 +71,14 @@ class Matcher:
             t = ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / ln / ln
             t = min(max(t, 0, (lo - self.cum[i]) / ln), 1, (hi - self.cum[i]) / ln)
             c = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
-            best = min(best, (math.dist(q, c), self.cum[i] + t * ln))
-        return best
+            d, at = math.dist(q, c), self.cum[i] + t * ln
+            if d > 40:
+                continue
+            wrong = self.head and (b[0] - a[0]) * self.head[0] + (b[1] - a[1]) * self.head[1] < 0
+            score = d + abs(at - self.pos) / 5 + (20 if wrong else 0)
+            if best is None or score < best[0]:
+                best = (score, at)
+        return best and best[1]
 
     def step(self, t, fix):
         if fix is None:
@@ -78,12 +86,16 @@ class Matcher:
                 self.active = False
             return
         q = self.xy(fix)
+        if self.anchor is None:
+            self.anchor = q
+        elif math.dist(self.anchor, q) >= 15:
+            self.head, self.anchor = (q[0] - self.anchor[0], q[1] - self.anchor[1]), q
         if self.prev is not None:
             t0, a = self.prev
             dt = t - t0
             if self.active:
-                d, pos = self.nearest(q, self.pos - 50, self.pos + 150 + 30 * dt / 1000)
-                if d <= 40:
+                pos = self.nearest(q, self.pos - 50, self.pos + 150 + 30 * dt / 1000)
+                if pos is not None:
                     self.pos, self.on_t = pos, t
                     if pos > self.pos_max:
                         self.pos_max = pos
@@ -169,6 +181,22 @@ def cases():
     loop = [(0, 250), (0, 500), (500, 500), (500, 0), (0, 0), (0, 250)]
     yield "loop", "a circuit, two laps: the second starts at the crossing that ends the first", walk(loop, 20), \
         ride([(0, -100)] + loop + loop[1:] + [(0, 420)], 9.3)
+    out = [(0, 0), (0, 600), (300, 900)]
+    back = out[::-1]
+    there = [(0, -200)] + out + back[1:] + [(0, -200)]
+    yield "out-and-back-lap", "a lap up a road and down it again, start and end 60 m apart, 3 m of noise", \
+        walk(out + back[1:-1] + [(0, 60)], 20), ride(there, 5.3, noise=3)
+    r = random.Random(7)
+    saved = [(x + r.gauss(0, 2.5), y + r.gauss(0, 2.5)) for x, y in walk(out + back[1:-1] + [(0, 60)], 20)]
+    yield "out-and-back-saved", "the same from a GPS track: the two legs a few metres apart", saved, \
+        ride(there, 7.1, noise=3, seed=2)
+    spur = [(0, 0), (0, 200), (103, 200), (0, 200), (0, 500)]
+    yield "spur", "a side road ridden out and back in the middle", walk(spur, 20), \
+        ride([(0, -100)] + spur + [(0, 700)], 3.3)
+    yield "slow", "8 km/h with 2 m of noise: one step says little about the direction", s, \
+        ride(thru, 2.2, noise=2, seed=2)
+    yield "lap-cut-short", "the out-and-back lap, but turning round 100 m before the far end", \
+        walk([(0, 0), (0, 900), (0, 60)], 20), ride([(0, -200), (0, 800), (0, -200)], 6.1)
 
 
 def render():

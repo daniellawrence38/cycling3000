@@ -57,17 +57,30 @@ Coordinates are projected to metres about the segment's first point: `x = dlon *
 has the previous usable fix P0 at t0 and this one P1 at t1. A gap `t1 - t0` over 3 s can neither start nor finish
 an effort.
 
+**Heading.** The first fix is the anchor. Whenever a fix is 15 m or more from the anchor, the heading becomes the
+direction from the anchor to that fix, and that fix becomes the anchor. Until then there is no heading. This runs
+all the time, before the steps below use the same fix.
+
 **Gates.** The start gate passes through point 0 with direction `ds`, the unit vector from point 0 to the first
 point at least 20 m along (or the last point). The end gate passes through the last point with direction `de`,
 from the last point that is at least 20 m before the end (or point 0) to the last. A gate is crossed when
-`(P0-G)·d < 0 <= (P1-G)·d`, the crossing point is within 25 m of G, and the direction of travel is within 60
-degrees of `d`. The crossing time is interpolated linearly between t0 and t1.
+`(P0-G)·d < 0 <= (P1-G)·d`, the crossing point is within 25 m of G, and either the step P0 to P1 or the
+heading is within 60 degrees of `d` (at walking pace one step is mostly noise; just after a corner the heading is
+old). The crossing time is interpolated linearly between t0 and t1.
 
 **Start.** An idle segment starts when its start gate is crossed. Elapsed time runs from the crossing and
 includes stops.
 
-**While active.** The position `pos` is the nearest point of the line within `[pos - 50, pos + 150 + 30*(t1-t0)]`
-metres, if that is at most 40 m away. Otherwise the step is off the line. `pos_max` is the furthest `pos`.
+**While active.** For each piece of the line, take its nearest point to the fix within
+`[pos - 50, pos + 150 + 30*(t1-t0)]` metres along the line, and leave it out if that is more than 40 m away. The new
+`pos` is the one with the lowest score, the earlier winning a tie:
+
+    score = distance to it + |its position - pos| / 5 + 20 if the piece runs more than 90 degrees from the heading
+
+With none left, the step is off the line. `pos_max` is the furthest `pos`. The score matters where a lap goes out and
+back along one road and every fix has two places near it: the direction of travel tells them apart, and the cost of
+jumping covers the first metres after a corner, when the heading is still the old one. It also means turning round
+more than about 50 m short of the far end does not count.
 
 **End.** With `pos_max >= L - 60`, crossing the end gate finishes the effort at the crossing time.
 

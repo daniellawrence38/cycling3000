@@ -15,8 +15,9 @@
 #define GATE_AIM_M 20.0f
 #define STEP_MAX_MS 3000u
 #define LINE_M 40.0f
-#define TIE_M 0.05f            /* as equally near: the same road both ways */
-#define HEAD_M 15.0f
+#define HEAD_M 15.0f           /* the heading is taken over at least this far */
+#define JUMP_DIV 5.0f          /* a metre along the line counts as a fifth of one off it */
+#define WRONG_WAY_M 20.0f
 #define WINDOW_BACK_M 50.0f
 #define WINDOW_AHEAD_M 150.0f
 #define WINDOW_MPS 30.0f
@@ -211,7 +212,8 @@ void cc_seglib_reset(cc_seglib_t *l)
 
 /* ------------------------------------------------------------------ matcher */
 /* Is the gate at g, direction d, crossed between p0 and p1? f gets the fraction of the step. */
-static int crossed(const float g[2], const float d[2], const float p0[2], const float p1[2], float *f)
+static int crossed(const float g[2], const float d[2], const float p0[2], const float p1[2], const float *move,
+                   float *f)
 {
     float a = (p0[0] - g[0]) * d[0] + (p0[1] - g[1]) * d[1];
     float b = (p1[0] - g[0]) * d[0] + (p1[1] - g[1]) * d[1];
@@ -220,7 +222,11 @@ static int crossed(const float g[2], const float d[2], const float p0[2], const 
     float t = -a / (b - a);
     float dx = p1[0] - p0[0], dy = p1[1] - p0[1];
     float cx = p0[0] + t * dx - g[0], cy = p0[1] + t * dy - g[1];
-    if (cx * cx + cy * cy > GATE_M * GATE_M || b - a < GATE_COS * hypotf(dx, dy))
+    if (cx * cx + cy * cy > GATE_M * GATE_M)
+        return 0;
+    /* going its way, by this step or by the heading: slowly, one step is mostly noise */
+    if (b - a < GATE_COS * hypotf(dx, dy) &&
+        (!move || move[0] * d[0] + move[1] * d[1] < GATE_COS * hypotf(move[0], move[1])))
         return 0;
     *f = t;
     return 1;
@@ -239,14 +245,15 @@ static void project(const cc_segment_t *s, int32_t lat, int32_t lon, float p[2])
     p[1] = (float)((int64_t)lat - s->lat0) * M_PER_E7;
 }
 
-/* The nearest point of the line between lo and hi metres along it. Returns the distance. Where the
-   line doubles back on itself two places are equally near: the one going the rider's way (move) wins,
-   then the one closer to where he was, or he would jump between the legs on rounding alone. */
-static float nearest(const cc_segment_t *s, const float p[2], const float move[2], float was, float lo, float hi,
-                     float *pos)
+/* Where along the line the rider is now, given where they were. Each piece offers its nearest point;
+   distance, how far that is from the last position, and running against the rider's way (move, NULL when
+   not known) all count against it. On a road ridden out and back two places are near every fix, and this
+   is what tells them apart. Returns 0 if nothing is within LINE_M. */
+static int locate_rider(const cc_seg_slot_t *g, const float p[2], const float *move, uint32_t dt, float *pos)
 {
+    const cc_segment_t *s = &g->s;
+    float lo = g->pos - WINDOW_BACK_M, hi = g->pos + WINDOW_AHEAD_M + WINDOW_MPS * (float)dt / 1000.0f;
     float best = 1e9f;
-    int best_way = 0;
     for (int i = 0; i + 1 < s->npts; i++) {
         float c0 = s->cum[i], len = s->cum[i + 1] - c0;
         if (s->cum[i + 1] < lo || len <= 0)
@@ -261,17 +268,18 @@ static float nearest(const cc_segment_t *s, const float p[2], const float move[2
         if (t > 1) t = 1;
         if (t > thi) t = thi;
         float d = hypotf(s->x[i] + t * dx - p[0], s->y[i] + t * dy - p[1]);
+        if (d > LINE_M)
+            continue;
         float at = c0 + t * len;
-        int way = dx * move[0] + dy * move[1] >= 0;
-        if (d < best - TIE_M ||
-            (d <= best + TIE_M && (way > best_way || (way == best_way && fabsf(at - was) < fabsf(*pos - was))))) {
-            if (d < best)
-                best = d;
-            best_way = way;
+        float score = d + fabsf(at - g->pos) / JUMP_DIV;
+        if (move && dx * move[0] + dy * move[1] < 0)
+            score += WRONG_WAY_M;
+        if (score < best) {
+            best = score;
             *pos = at;
         }
     }
-    return best;
+    return best < 1e9f;
 }
 
 static uint16_t tenths(uint32_t ms)
@@ -323,13 +331,12 @@ static void finish(cc_seg_slot_t *g, int slot, uint32_t end_ms, cc_seg_event_t *
 }
 
 static void follow(cc_seg_slot_t *g, int slot, uint32_t t, uint32_t t0, const float p0[2], const float p1[2],
-                   const float move[2], cc_seg_event_t *ev, int max, int *n)
+                   const float *move, cc_seg_event_t *ev, int max, int *n)
 {
     const cc_segment_t *s = &g->s;
     uint32_t dt = t - t0;
     float pos = 0;
-    float ahead = WINDOW_AHEAD_M + WINDOW_MPS * (float)dt / 1000.0f;
-    if (nearest(s, p1, move, g->pos, g->pos - WINDOW_BACK_M, g->pos + ahead, &pos) <= LINE_M) {
+    if (locate_rider(g, p1, move, dt, &pos)) {
         if (pos > g->pos_max) {
             trace_to(g, g->pos_max, g->on_ms, pos, t);
             g->pos_max = pos;
@@ -344,7 +351,7 @@ static void follow(cc_seg_slot_t *g, int slot, uint32_t t, uint32_t t0, const fl
     float f;
     const float end[2] = {s->x[s->npts - 1], s->y[s->npts - 1]};
     if (dt <= STEP_MAX_MS && g->pos_max >= length(s) - END_MARGIN_M && near_gate(end[0], end[1], p0, p1) &&
-        crossed(end, g->de, p0, p1, &f))
+        crossed(end, g->de, p0, p1, move, &f))
         finish(g, slot, t0 + (uint32_t)lroundf(f * (float)dt), ev, max, n);
     else if (t - g->on_ms >= OFF_MS || g->pos < g->pos_max - TURNED_BACK_M || t - g->grow_ms >= GROW_MS)
         g->active = 0;
@@ -362,13 +369,13 @@ int cc_seglib_step(cc_seglib_t *l, uint32_t t_ms, int fix_ok, int32_t lat_e7, in
         }
         return 0;
     }
-    if (!l->prev_have || cc_ms_since(t_ms, l->prev_ms) > (int64_t)OFF_MS) {
+    if (!l->prev_have) {
         l->from_lat = lat_e7;
         l->from_lon = lon_e7;
         l->head_lat = l->head_lon = 0;
     }
     float dy = (float)((int64_t)lat_e7 - l->from_lat) * M_PER_E7;
-    float dx = (float)((int64_t)lon_e7 - l->from_lon) * M_PER_E7; /* east counts too long: near enough here */
+    float dx = (float)((int64_t)lon_e7 - l->from_lon) * M_PER_E7 * cosf((float)lat_e7 * 1.7453293e-9f);
     if (hypotf(dx, dy) >= HEAD_M) {
         l->head_lat = (int32_t)((int64_t)lat_e7 - l->from_lat);
         l->head_lon = (int32_t)((int64_t)lon_e7 - l->from_lon);
@@ -385,14 +392,14 @@ int cc_seglib_step(cc_seglib_t *l, uint32_t t_ms, int fix_ok, int32_t lat_e7, in
         float p0[2], p1[2], f;
         project(&g->s, lat_e7, lon_e7, p1);
         project(&g->s, l->prev_lat, l->prev_lon, p0);
-        if (g->active) {
-            const float move[2] = {(float)l->head_lon * g->s.kx, (float)l->head_lat * M_PER_E7};
-            follow(g, i, t_ms, t0, p0, p1, move, ev, max, &n);
-        }
+        const float move[2] = {(float)l->head_lon * g->s.kx, (float)l->head_lat * M_PER_E7};
+        const float *way = l->head_lat || l->head_lon ? move : NULL;
+        if (g->active)
+            follow(g, i, t_ms, t0, p0, p1, way, ev, max, &n);
         /* point 0 is the origin; a finished or abandoned one can restart in the same step (a circuit) */
         const float origin[2] = {0, 0};
         if (!g->active && may_start && dt <= STEP_MAX_MS && near_gate(0, 0, p0, p1) &&
-            crossed(origin, g->ds, p0, p1, &f)) {
+            crossed(origin, g->ds, p0, p1, way, &f)) {
             g->active = 1;
             g->start_ms = t0 + (uint32_t)lroundf(f * (float)dt);
             g->on_ms = g->grow_ms = t_ms;
