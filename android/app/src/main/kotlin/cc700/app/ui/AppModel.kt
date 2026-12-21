@@ -317,6 +317,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retry(r: RideRecord) {
+        // A ride whose fetch failed has no file to upload: sync instead.
+        if (!g.rides.hasFit(r)) {
+            if (g.session.connected) syncNow() else say("Connect to the unit to fetch this ride.")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             g.rides.retry(r.rideId)
             UploadWorker.enqueue(getApplication(), replace = true)

@@ -370,7 +370,7 @@ private fun RideCard(
         RideState.FAILED, RideState.NEEDS_KEY -> Tok.bad
         RideState.WAITING -> Tok.route
     }
-    val title = if (r.state == RideState.NEEDS_DATE) {
+    val title = if (r.undated) {
         "Date unknown"
     } else {
         DAY.format(Instant.ofEpochSecond(r.startUtc).atZone(ZoneId.systemDefault()))
@@ -461,6 +461,9 @@ private fun RideCard(
     }
 }
 
+/** A time-unknown ride with no date entered: its start time is only the unit's placeholder. */
+private val RideRecord.undated get() = state == RideState.NEEDS_DATE || (timeUnknown && timeOffsetS == 0L)
+
 @Composable
 private fun RideDetailSheetContent(
     r: RideRecord,
@@ -474,7 +477,7 @@ private fun RideDetailSheetContent(
     onFetchFit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val title = if (r.state == RideState.NEEDS_DATE) "Date unknown"
+    val title = if (r.undated) "Date unknown"
     else DAY.format(Instant.ofEpochSecond(r.startUtc).atZone(ZoneId.systemDefault()))
 
     Column(

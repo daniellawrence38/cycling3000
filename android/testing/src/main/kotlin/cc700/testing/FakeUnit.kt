@@ -21,7 +21,11 @@ import java.util.concurrent.TimeUnit
  * memory. The shared ProtocolSuite runs the same tests against this and against simunit.
  */
 class FakeUnit(override val mtu: Int = 247) : LinkTransport {
-    class Ride(val id: Long, val data: ByteArray, var flags: Int, val durationS: Long, val distanceM: Long)
+    class Ride(val id: Long, var data: ByteArray, var flags: Int, val durationS: Long, val distanceM: Long) {
+        /** Faults for tests: RIDE_OPEN answers with this status, or with a CRC that does not match. */
+        var openStatus = Status.OK
+        var badCrc = false
+    }
 
     var state = 0          // 0 ready, 1 recording, 2 paused
     var battery = 80
@@ -142,7 +146,9 @@ class FakeUnit(override val mtu: Int = 247) : LinkTransport {
             Op.RIDE_OPEN -> {
                 if (p.size < 4) return st(Status.BAD_ARG)
                 val ride = rides[r.u32()] ?: return st(Status.NOT_FOUND)
-                o.u8(0).u32(ride.data.size.toLong()).u32(crc32(ride.data)).toByteArray()
+                if (ride.openStatus != Status.OK) return st(ride.openStatus)
+                val crc = if (ride.badCrc) crc32(ride.data) xor 1 else crc32(ride.data)
+                o.u8(0).u32(ride.data.size.toLong()).u32(crc).toByteArray()
             }
             Op.RIDE_READ -> {
                 if (p.size < 10) return st(Status.BAD_ARG)

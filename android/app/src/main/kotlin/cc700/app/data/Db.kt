@@ -19,6 +19,8 @@ import cc700.sync.RideRecord
 import cc700.sync.RideState
 import cc700.sync.RideStore
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 // ------------------------------------------------------------------ entities
 @Entity(tableName = "ride")
@@ -138,8 +140,12 @@ class FileBlobStore(private val dir: File) : BlobStore {
     init { dir.mkdirs() }
     override fun write(name: String, bytes: ByteArray) {
         val tmp = File(dir, "$name.tmp")
-        tmp.writeBytes(bytes)
-        tmp.renameTo(File(dir, name))
+        // Flushed to the disk before the rename, so a power loss cannot leave an empty file under [name].
+        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+        if (!tmp.renameTo(File(dir, name))) {
+            tmp.delete()
+            throw IOException("Could not save $name")
+        }
     }
     override fun read(name: String): ByteArray? = File(dir, name).takeIf { it.isFile }?.readBytes()
     override fun delete(name: String) { File(dir, name).delete() }

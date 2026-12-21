@@ -184,7 +184,8 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
         return (0 until r.u8()).map { RideInfo(r.u32(), r.u32(), r.u8(), r.u32(), r.u32()) }
     }
 
-    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN. Caps read chunks at 960 B so the
+    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN; a mismatch throws with status
+     * BAD_CRC, so it is not taken for a lost link. Caps read chunks at 960 B so the
      * unit's NimBLE mbuf pool is not overrun by a 17-packet burst, and halves + retries on timeout. */
     fun rideFetch(rideId: Long, progress: (Long, Long) -> Unit = { _, _ -> }): ByteArray {
         val r = ByteReader(ok(request(Op.RIDE_OPEN, ByteBuf().u32(rideId).toByteArray(), 10000), "RIDE_OPEN"))
@@ -217,8 +218,8 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
             progress(out.size.toLong(), size)
         }
         val data = out.toByteArray()
-        if (data.size.toLong() != size) throw LinkException("ride ${rideId}: ${data.size} of $size bytes")
-        if (crc32(data) != crc) throw LinkException("ride ${rideId}: CRC mismatch")
+        if (data.size.toLong() != size) throw LinkException("ride ${rideId}: ${data.size} of $size bytes", Status.BAD_CRC)
+        if (crc32(data) != crc) throw LinkException("ride ${rideId}: CRC mismatch", Status.BAD_CRC)
         return data
     }
 
