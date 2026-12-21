@@ -1340,5 +1340,10 @@ Daniel asked for a review of the project, then for its bugs to be fixed. No new 
 of the recovery after it, sticky disk errors, read errors, stalls, jitter), `ui_input` (confirm buttons, held
 steppers, Phone screen), and cases in `RideSyncTest` and `HttpTest`. Each failed before its fix.
 
-**Not verified.** Nothing here has run on the unit. The firmware was not compiled (no ESP-IDF): run
-`make fw-build` before flashing.
+**Builds.** The firmware app builds for the ESP32-S3 with ESP-IDF v5.5.6 and LVGL 9.6.0 and prints no compiler
+warnings (`cc700.bin` 1,418,752 bytes). It was built with cmake and ninja in a scratch copy, not through
+`make fw-build`, and `fw/probe` was not built. `:app:assembleDebug` and `:app:compileDebugAndroidTestKotlin`
+are clean.
+
+**Not verified.** Nothing here has run on the unit or on a phone; the instrumented Android tests were
+compiled but not run.
