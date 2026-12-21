@@ -9,7 +9,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <!-- Location: BLE scans before Android 12, and on every version the route planner's start point.
-         Asked for only when Plan is used; BLUETOOTH_SCAN above stays neverForLocation. -->
+         Asked for only when Plan is used (the wind forecast uses it if already granted and never asks);
+         BLUETOOTH_SCAN above stays neverForLocation. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Intervals.icu, the elevation services, OpenRouteService, OpenRouter, and simunit over TCP. -->

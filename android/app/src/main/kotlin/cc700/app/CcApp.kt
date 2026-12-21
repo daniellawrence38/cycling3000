@@ -10,6 +10,7 @@ import cc700.app.ble.BleConnector
 import cc700.app.data.AppDb
 import cc700.app.data.ConnectionMode
 import cc700.app.data.FileBlobStore
+import cc700.app.data.Here
 import cc700.app.data.KeySlot
 import cc700.app.data.KeyStore
 import cc700.app.data.RoomElevationCache
@@ -25,16 +26,26 @@ import cc700.route.plan.OrsClient
 import cc700.route.plan.PlaceSearch
 import cc700.route.plan.RoutingEngine
 import cc700.sync.Connector
+import cc700.sync.FileSegmentStore
 import cc700.sync.FoundUnit
 import cc700.sync.RideSync
+import cc700.sync.SegmentLibrary
+import cc700.sync.SegmentSync
 import cc700.sync.SimulatedConnector
 import cc700.sync.UnitSession
+import cc700.sync.WindSync
+import cc700.wind.OpenMeteoClient
 import cc700.upload.IntervalsClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -110,6 +121,24 @@ class Graph(private val ctx: Context) {
         keys.get()?.let { k -> IntervalsClient(http, { k }, settings.settings.value.intervalsBase.toHttpUrl()) }
     }
 
+    private val segmentStore = FileSegmentStore(File(ctx.filesDir, "segments"))
+    /** The rider's own climbs and segments (QUESTIONS Q61). */
+    val segments = SegmentLibrary(segmentStore, { rides.rides.value }, rides::uploadBytes,
+        { settings.settings.value.thresholds.params() })
+    private val segmentSync = SegmentSync(session, segmentStore)
+
+    /** Wind forecast for the unit (QUESTIONS Q62). The position is only read if already permitted. */
+    val wind = WindSync(session, OpenMeteoClient(http), { Here.fix(ctx) }, { settings.settings.value.windForecast },
+        unitThread)
+
+    /** Scans any new rides off the unit thread, then brings the unit's segments up to date. */
+    fun refreshSegments() {
+        scope.launch {
+            withContext(Dispatchers.Default) { runCatching { segments.processRides() } }
+            segmentSync.sync()
+        }
+    }
+
     init {
         // While connected and idle, listen for EVENT_STATE and EVENT_RIDE_SAVED in short slices so the
         // screens' requests on the same thread wait at most 300 ms.
@@ -126,12 +155,26 @@ class Graph(private val ctx: Context) {
         session.onConnected = {
             rides.onConnected()
             UploadWorker.enqueue(ctx, replace = false)
+            wind.reset()
+            refreshSegments()
         }
         session.onRideSaved = {
             scope.launch {
                 runCatching { rides.fetchNew() }
                 UploadWorker.enqueue(ctx, replace = false)
+                refreshSegments()
             }
         }
+        // A ride that ended without a saved file: the unit takes segments again.
+        scope.launch {
+            session.status.map { it.recording }.distinctUntilChanged().drop(1).collect { if (!it) refreshSegments() }
+        }
+        scope.launch(Dispatchers.Default) {
+            while (true) {
+                wind.tick()
+                delay(5000)
+            }
+        }
+        refreshSegments() // the first run scans the rides already on the phone
     }
 }

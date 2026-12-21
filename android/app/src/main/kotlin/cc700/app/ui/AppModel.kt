@@ -26,6 +26,8 @@ import cc700.sync.LocalRoute
 import cc700.sync.LocalWorkout
 import cc700.sync.RideRecord
 import cc700.sync.RouteImport
+import cc700.sync.SaveLap
+import cc700.sync.SegmentRecord
 import cc700.sync.UnitRefused
 import cc700.sync.UnitStatus
 import cc700.sync.WorkoutImport
@@ -316,6 +318,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             _message.value = if (n == 0) "No new rides" else "Fetched $n ride${if (n == 1) "" else "s"}"
         }
         UploadWorker.enqueue(getApplication(), replace = true)
+        g.refreshSegments()
     }
 
     fun retry(r: RideRecord) {
@@ -334,6 +337,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun setStart(r: RideRecord, startUtc: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             g.rides.setStart(r.rideId, startUtc)
+            g.refreshSegments()
             UploadWorker.enqueue(getApplication(), replace = true)
         }
     }
@@ -411,6 +415,32 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         _message.value = "Deleted ride from unit"
     }
 
+    // ------------------------------------------------------------------ climbs and segments
+    val segments: StateFlow<List<SegmentRecord>> = g.segments.segments
+
+    /** Runs a change to the segments off the main thread, then tells the unit. */
+    private fun segmentChange(block: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                block()
+                g.refreshSegments()
+            } catch (e: java.io.IOException) {
+                _message.value = e.message
+            }
+        }
+    }
+
+    fun saveLap(r: RideRecord, lap: Int, name: String) = segmentChange {
+        _message.value = when (val res = g.segments.saveLap(r, lap, name)) {
+            is SaveLap.Ok -> "Saved segment ${res.segment.name}"
+            is SaveLap.Invalid -> res.message
+        }
+    }
+
+    fun renameSegment(key: String, name: String) = segmentChange { g.segments.rename(key, name) }
+    fun setSegmentOnUnit(key: String, on: Boolean) = segmentChange { g.segments.setOnUnit(key, on) }
+    fun deleteSegment(key: String) = segmentChange { g.segments.delete(key) }
+
     // ------------------------------------------------------------------ settings
     fun saveKey(key: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -425,6 +455,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun clearKey() {
         viewModelScope.launch(Dispatchers.IO) { g.keys.clear(); _hasKey.value = false }
+    }
+
+    fun setWindForecast(on: Boolean) {
+        viewModelScope.launch {
+            g.settings.update { it.copy(windForecast = on) }
+            g.wind.reset()
+        }
     }
 
     fun updateSettings(f: (AppSettings) -> AppSettings) {

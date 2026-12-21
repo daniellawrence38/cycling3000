@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -327,6 +328,24 @@ fun SettingsScreen(m: AppModel) {
                         }
                     }
                     if (idx < ElevationSource.entries.lastIndex) HorizontalDivider(color = Tok.divider)
+                }
+            }
+        }
+
+        sectionHeader("Weather")
+        item {
+            CcCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Wind forecast", style = MaterialTheme.typography.bodyLarge, color = Tok.text)
+                        Text(
+                            "Shows headwind on the unit. Sends your approximate position (to about 1 km) to Open-Meteo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Tok.muted,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = s.windForecast, onCheckedChange = { m.setWindForecast(it) })
                 }
             }
         }
