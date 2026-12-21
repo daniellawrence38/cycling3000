@@ -10,7 +10,7 @@
 #include "cc700/workout.h" /* cc_object_id */
 
 /* ------------------------------------------------------------------ CR1 */
-static int printable(const uint8_t *s, size_t n)
+int cc_printable_ascii(const uint8_t *s, size_t n)
 {
     for (size_t i = 0; i < n; i++)
         if (s[i] < 0x20 || s[i] > 0x7E)
@@ -21,6 +21,64 @@ static int printable(const uint8_t *s, size_t n)
 static int coord_ok(int64_t lat, int64_t lon)
 {
     return lat >= -900000000LL && lat <= 900000000LL && lon >= -1800000000LL && lon <= 1800000000LL;
+}
+
+cc_cr1_err_t cc_points_decode(const uint8_t *b, size_t len, size_t *poff, int npts,
+                              void (*emit)(void *ctx, int i, int32_t lat, int32_t lon), void *ctx)
+{
+    size_t off = *poff;
+    if (off + 8 > len)
+        return CC_CR1_TRUNCATED;
+    int64_t lat = cc_get_i32(b + off), lon = cc_get_i32(b + off + 4);
+    off += 8;
+    if (!coord_ok(lat, lon))
+        return CC_CR1_COORD;
+    emit(ctx, 0, (int32_t)lat, (int32_t)lon);
+    for (int i = 1; i < npts; i++) {
+        uint64_t u;
+        size_t k = cc_varint_get(b + off, len - off, &u);
+        if (!k)
+            return off >= len ? CC_CR1_TRUNCATED : CC_CR1_VARINT;
+        off += k;
+        if (u > 8000000000ULL)
+            return CC_CR1_COORD;
+        lat += cc_unzigzag(u);
+        k = cc_varint_get(b + off, len - off, &u);
+        if (!k)
+            return off >= len ? CC_CR1_TRUNCATED : CC_CR1_VARINT;
+        off += k;
+        if (u > 8000000000ULL)
+            return CC_CR1_COORD;
+        lon += cc_unzigzag(u);
+        if (!coord_ok(lat, lon))
+            return CC_CR1_COORD;
+        emit(ctx, i, (int32_t)lat, (int32_t)lon);
+    }
+    *poff = off;
+    return CC_CR1_OK;
+}
+
+size_t cc_points_encode(const int32_t *lat, const int32_t *lon, int npts, uint8_t *b, size_t cap)
+{
+    if (cap < 8)
+        return 0;
+    size_t off = 8;
+    cc_put_u32(b, (uint32_t)lat[0]);
+    cc_put_u32(b + 4, (uint32_t)lon[0]);
+    for (int i = 1; i < npts; i++) {
+        if (off + 20 > cap)
+            return 0;
+        off += cc_varint_put(b + off, cc_zigzag((int64_t)lat[i] - lat[i - 1]));
+        off += cc_varint_put(b + off, cc_zigzag((int64_t)lon[i] - lon[i - 1]));
+    }
+    return off;
+}
+
+static void route_point(void *ctx, int i, int32_t lat, int32_t lon)
+{
+    cc_route_t *r = ctx;
+    r->lat[i] = lat;
+    r->lon[i] = lon;
 }
 
 cc_cr1_err_t cc_cr1_decode(const uint8_t *b, size_t len, cc_route_t *r)
@@ -52,40 +110,14 @@ cc_cr1_err_t cc_cr1_decode(const uint8_t *b, size_t len, cc_route_t *r)
     size_t off = 28;
     if (off + nl > len)
         return CC_CR1_TRUNCATED;
-    if (!printable(b + off, nl))
+    if (!cc_printable_ascii(b + off, nl))
         return CC_CR1_NAME;
     memcpy(r->name, b + off, nl);
     r->name[nl] = 0;
     off += nl;
-    if (off + 8 > len)
-        return CC_CR1_TRUNCATED;
-    int64_t lat = cc_get_i32(b + off), lon = cc_get_i32(b + off + 4);
-    off += 8;
-    if (!coord_ok(lat, lon))
-        return CC_CR1_COORD;
-    r->lat[0] = (int32_t)lat;
-    r->lon[0] = (int32_t)lon;
-    for (int i = 1; i < r->npts; i++) {
-        uint64_t u;
-        size_t k = cc_varint_get(b + off, len - off, &u);
-        if (!k)
-            return off >= len ? CC_CR1_TRUNCATED : CC_CR1_VARINT;
-        off += k;
-        if (u > 8000000000ULL)
-            return CC_CR1_COORD;
-        lat += cc_unzigzag(u);
-        k = cc_varint_get(b + off, len - off, &u);
-        if (!k)
-            return off >= len ? CC_CR1_TRUNCATED : CC_CR1_VARINT;
-        off += k;
-        if (u > 8000000000ULL)
-            return CC_CR1_COORD;
-        lon += cc_unzigzag(u);
-        if (!coord_ok(lat, lon))
-            return CC_CR1_COORD;
-        r->lat[i] = (int32_t)lat;
-        r->lon[i] = (int32_t)lon;
-    }
+    cc_cr1_err_t pe = cc_points_decode(b, len, &off, r->npts, route_point, r);
+    if (pe != CC_CR1_OK)
+        return pe;
     if (off + 2u * r->nprof > len)
         return CC_CR1_TRUNCATED;
     for (int i = 0; i < r->nprof; i++)
@@ -104,7 +136,7 @@ cc_cr1_err_t cc_cr1_decode(const uint8_t *b, size_t len, cc_route_t *r)
             return CC_CR1_TURN;
         if (off + sl > len)
             return CC_CR1_TRUNCATED;
-        if (!printable(b + off, sl))
+        if (!cc_printable_ascii(b + off, sl))
             return CC_CR1_TURN;
         size_t keep = sl > CC_RT_MAX_STREET ? CC_RT_MAX_STREET : sl;
         memcpy(t->street, b + off, keep);
@@ -185,13 +217,10 @@ size_t cc_cr1_encode(const char *name, const int32_t *lat, const int32_t *lon, u
     cc_put_u16(b + 25, prof_step);
     b[27] = (uint8_t)nl;
     memcpy(b + 28, name, nl);
-    cc_put_u32(b + 28 + nl, (uint32_t)lat[0]);
-    cc_put_u32(b + 32 + nl, (uint32_t)lon[0]);
-    for (int i = 1; i < npts; i++) {
-        if (off + 20 > cap) return 0;
-        off += cc_varint_put(b + off, cc_zigzag((int64_t)lat[i] - lat[i - 1]));
-        off += cc_varint_put(b + off, cc_zigzag((int64_t)lon[i] - lon[i - 1]));
-    }
+    size_t pts = cc_points_encode(lat, lon, npts, b + 28 + nl, cap - 28 - nl);
+    if (!pts)
+        return 0;
+    off = 28 + nl + pts;
     for (int i = 0; i < nprof; i++) {
         if (off + 2 > cap) return 0;
         cc_put_u16(b + off, (uint16_t)prof[i]);

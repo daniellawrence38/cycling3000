@@ -249,6 +249,82 @@ static void prof_draw(lv_event_t *e)
 }
 
 static prof_t climb_prof;
+static prof_t seg_prof;
+
+/* One of the rider's own climbs or segments is under way (QUESTIONS Q61): its profile and name in place
+   of the route's climb, then distance left, ascent left and the gap to the best. */
+static void climb_segment(lv_obj_t *r, const ui_model_t *m)
+{
+    const cc_view_t *v = &m->v;
+    int mi = v->settings.units == CC_UNITS_MI;
+    char t[24], d[24];
+    ui_fmt_dist(d, sizeof d, v->seg.length_m, mi);
+    snprintf(t, sizeof t, "%s %s", d, mi ? "mi" : "km");
+    if (v->seg.ele_ok && v->seg.prof_n >= 2) {
+        int dw = ui_text_w(&font_b700_13, 0, t);
+        lv_obj_t *nm = ui_text(r, 8, 178, 224 - dw - 8, 16, &font_b700_13, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, v->seg.name);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_height(nm, lv_font_get_line_height(&font_b700_13));
+        ui_text(r, 232, 178, 0, 16, &font_b700_13, C_STATUS, LV_TEXT_ALIGN_RIGHT, 0, t);
+        /* under the text, so the line never runs through it. A flat one stays flat: 20 m is the least
+           the height stands for. */
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = 0; i < v->seg.prof_n; i++) {
+            if (v->seg.prof[i] < lo) lo = v->seg.prof[i];
+            if (v->seg.prof[i] > hi) hi = v->seg.prof[i];
+        }
+        float span = hi - lo > 20 ? hi - lo : 20;
+        seg_prof.n = v->seg.prof_n;
+        for (int i = 0; i < v->seg.prof_n; i++)
+            seg_prof.y[i] = 36.0f - (v->seg.prof[i] - lo) / span * 32.0f;
+        seg_prof.pos = v->seg.prof_pos;
+        lv_obj_t *o = ui_rect(r, 8, 198, 224, 46, C_BG, 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+        lv_obj_set_user_data(o, &seg_prof);
+        lv_obj_add_event_cb(o, prof_draw, LV_EVENT_DRAW_MAIN, NULL);
+    } else {
+        lv_obj_t *nm = ui_text(r, 8, 186, 224, 24, &font_b700_20, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, v->seg.name);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_height(nm, lv_font_get_line_height(&font_b700_20));
+        ui_text(r, 8, 214, 0, 24, &font_b600_18, C_STATUS, LV_TEXT_ALIGN_LEFT, 0, t);
+    }
+    ui_hline(r, 0, 247, 240, C_DIV);
+    ui_vline(r, 79, 248, 52, C_DIV);
+    ui_vline(r, 159, 248, 52, C_DIV);
+    static const char *lbl[3] = {"DIST LEFT", "ASCENT", "VS BEST"};
+    for (int i = 0; i < 3; i++) /* three across: a size down, as Navigation's strip */
+        ui_text(r, 80 * i + 6, 253, 0, 16, &font_b700_13, UI_RIDE_LABEL_COLOR, LV_TEXT_ALIGN_LEFT, 1, lbl[i]);
+    ui_fmt_dist(t, sizeof t, v->seg.dist_left_m, mi);
+    ui_text(r, 6, 270, 0, 28, &font_c600_28, C_TEXT, LV_TEXT_ALIGN_LEFT, 0, t);
+    int b = ui_last_baseline;
+    ui_text_base(r, 6 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_13, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, mi ? "mi" : "km");
+    if (v->seg.ele_ok) snprintf(t, sizeof t, "%" PRIu32, v->seg.ascent_left_m);
+    else snprintf(t, sizeof t, "%s", DASH);
+    ui_text_base(r, 86, b, &font_c600_28, v->seg.ele_ok ? C_TEXT : C_MUTED, LV_TEXT_ALIGN_LEFT, 0, t);
+    if (v->seg.ele_ok)
+        ui_text_base(r, 86 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_13, UI_RIDE_UNIT_COLOR, LV_TEXT_ALIGN_LEFT, 0, "m");
+    /* the sign says ahead or behind; the colour only repeats it */
+    uint32_t gc = C_MUTED;
+    int seconds = 0;
+    snprintf(t, sizeof t, "%s", DASH);
+    if (v->seg.gap_ok) {
+        int32_t g = v->seg.gap_s;
+        uint32_t a = (uint32_t)(g < 0 ? -g : g);
+        if (a > 3599) a = 3599; /* the cell holds mm:ss */
+        const char *sign = g < 0 ? "\xE2\x88\x92" : g > 0 ? "+" : "";
+        gc = g < 0 ? C_GREEN : g > 0 ? C_RED : C_TEXT;
+        if (a < 60) {
+            snprintf(t, sizeof t, "%s%" PRIu32, sign, a);
+            seconds = 1;
+        } else {
+            cc_fmt_mmss(d, sizeof d, a);
+            snprintf(t, sizeof t, "%s%.12s", sign, d);
+        }
+    }
+    ui_text_base(r, 166, b, &font_c600_28, gc, LV_TEXT_ALIGN_LEFT, 0, t);
+    if (seconds)
+        ui_text_base(r, 166 + ui_text_w(&font_c600_28, 0, t) + 3, b, &font_b600_13, gc, LV_TEXT_ALIGN_LEFT, 0, "s");
+}
 
 void scr_climb(lv_obj_t *r, const ui_model_t *m)
 {
@@ -280,7 +356,9 @@ void scr_climb(lv_obj_t *r, const ui_model_t *m)
     zone_chip(r, 232, 134 + (40 - zh) / 2, zh, &font_b700_18,
               v->power10_ok ? cc_zone_of_power(v->power10, v->ftp ? v->ftp : 200) : 0);
     ui_hline(r, 0, 175, 240, C_DIV);
-    if (n->climb_show && m->climb_prof_n >= 2) {
+    if (v->seg.active) {
+        climb_segment(r, m);
+    } else if (n->climb_show && m->climb_prof_n >= 2) {
         climb_prof.n = m->climb_prof_n;
         float lo = 1e9f, hi = -1e9f;
         for (int i = 0; i < m->climb_prof_n; i++) {
@@ -531,16 +609,20 @@ void ui_overlays(lv_obj_t *r, const ui_model_t *m)
     default: break;
     }
     ui_icon(r, ic, ic == &ic_plus_16 ? 18 : 16, ic == &ic_plus_16 ? 286 : 284, fg);
-    int rw = b->right[0] ? ui_text_w(&font_c700_28, 0, b->right) + 8 : 0;
-    lv_obj_t *t1 = ui_text(r, 44, 278, 186 - rw, 18, &font_b700_15, fg, LV_TEXT_ALIGN_LEFT, 1, b->title);
+    /* The segment banners (QUESTIONS Q61): the whole width for the name or the time, the best time down
+       beside the figures, and those at 13 px */
+    int seg = b->id == CC_AL_SEGSTART || b->id == CC_AL_SEGDONE;
+    const lv_font_t *tf = b->id == CC_AL_SEGDONE ? &font_b700_18 : &font_b700_15;
+    const lv_font_t *sf = seg || b->id == CC_AL_FUEL ? &font_b600_13 : &font_b600_12, *rf = seg ? &font_c700_24 : &font_c700_28;
+    int rw = b->right[0] ? ui_text_w(rf, 0, b->right) + 8 : 0;
+    lv_obj_t *t1 = ui_text(r, 44, 278, seg ? 192 : 186 - rw, 18, tf, fg, LV_TEXT_ALIGN_LEFT, 1, b->title);
     lv_label_set_long_mode(t1, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_height(t1, lv_font_get_line_height(&font_b700_15));
-    const lv_font_t *sf = b->id == CC_AL_FUEL ? &font_b600_13 : &font_b600_12; /* 13: Q55 */
-    lv_obj_t *t2 = ui_text(r, 44, 296, 186 - rw, 14, sf, fg, LV_TEXT_ALIGN_LEFT, 0, b->sub);
+    lv_obj_set_height(t1, lv_font_get_line_height(tf));
+    lv_obj_t *t2 = ui_text(r, 44, seg ? 297 : 296, (seg ? 192 : 186) - rw, 14, sf, fg, LV_TEXT_ALIGN_LEFT, 0, b->sub);
     lv_label_set_long_mode(t2, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(t2, lv_font_get_line_height(sf));
     if (b->right[0])
-        ui_text(r, 230, 268, 0, 52, &font_c700_28, fg, LV_TEXT_ALIGN_RIGHT, 0, b->right);
+        ui_text(r, 232, seg ? 292 : 268, 0, seg ? 24 : 52, rf, fg, LV_TEXT_ALIGN_RIGHT, 0, b->right);
 }
 
 void scr_alerts(lv_obj_t *r, const ui_model_t *m)

@@ -6,6 +6,7 @@
 
 #include "cc700/nav.h"
 #include "cc700/provisional.h"
+#include "cc700/segment.h"
 #include "cc700/store.h"
 #include "cc700/util.h"
 #include "cc700/version.h"
@@ -63,10 +64,16 @@ int cc_reasm_feed(cc_reasm_t *r, const uint8_t *pkt, size_t len, uint32_t now_ms
 }
 
 /* ------------------------------------------------------------------ helpers */
+/* Object kinds: 1 workout, 2 route, 3 segment (docs/PROTOCOL-EXT.md) */
+static int kind_ok(int kind) { return kind >= 1 && kind <= 3; }
+static uint32_t kind_max_bytes(int kind) { return kind == 1 ? CC_WO_OBJ_MAX : kind == 2 ? CC_RT_OBJ_MAX : CC_SG_OBJ_MAX; }
+static int kind_max_count(int kind) { return kind == 1 ? CC_MAX_WORKOUTS : kind == 2 ? CC_MAX_ROUTES : CC_MAX_SEGMENTS; }
+
 static int kind_suffix_ok(const char *name, int kind)
 {
+    static const char *suffix[] = {".cw1", ".cr1", ".cg1"};
     size_t n = strlen(name);
-    return n == 20 && strcmp(name + 16, kind == 1 ? ".cw1" : ".cr1") == 0;
+    return n == 20 && strcmp(name + 16, suffix[kind - 1]) == 0;
 }
 
 typedef struct { int kind; int n; } count_t;
@@ -207,6 +214,12 @@ static int olist_cb(void *ctx, const hal_dirent_t *e)
     uint8_t h[80];
     int32_t n = L->fs->read(L->fs, f, h, sizeof h);
     int32_t size = L->fs->size(L->fs, f);
+    uint16_t best_ds = 0; /* a segment's best time is its last two bytes */
+    if (L->kind == 3 && n >= 29 && (h[13] & CC_SG_HAS_BEST) && size > 2) {
+        uint8_t b[2];
+        if (L->fs->seek(L->fs, f, (uint32_t)size - 2) == 0 && L->fs->read(L->fs, f, b, 2) == 2)
+            best_ds = cc_get_u16(b);
+    }
     L->fs->close(L->fs, f);
     resp_t *r = L->r;
     if (L->kind == 1) {
@@ -218,6 +231,16 @@ static int olist_cb(void *ctx, const hal_dirent_t *e)
         memcpy(r->o + r->n, h + 18, h[17]); r->n += h[17];
         r32(r, cc_get_u32(h + 12));
         r8(r, h[16]);
+    } else if (L->kind == 3) {
+        if (n < 29 || 29 + h[28] > n) return 0;
+        if (r->n + 8 + 4 + 1 + h[28] + 8 > CC_LINK_MSG_MAX) return 1;
+        memcpy(r->o + r->n, id, 8); r->n += 8;
+        r32(r, (uint32_t)size);
+        r8(r, h[28]);
+        memcpy(r->o + r->n, h + 29, h[28]); r->n += h[28];
+        r32(r, cc_get_u32(h + 16));
+        r16(r, cc_get_u16(h + 20));
+        r16(r, best_ds);
     } else {
         if (n < 28 || 28 + h[27] > n) return 0;
         if (r->n + 8 + 4 + 1 + h[27] + 7 > CC_LINK_MSG_MAX) return 1;
@@ -241,13 +264,15 @@ static int olist_cb(void *ctx, const hal_dirent_t *e)
 static uint8_t *objbuf;
 static cc_route_t *route_check;
 static cc_workout_t *wo_check;
+static cc_segment_t *seg_check;
 
 static int check_mem(void)
 {
     if (!objbuf) objbuf = calloc(1, CC_RT_OBJ_MAX);
     if (!route_check) route_check = calloc(1, sizeof *route_check);
     if (!wo_check) wo_check = calloc(1, sizeof *wo_check);
-    return objbuf && route_check && wo_check;
+    if (!seg_check) seg_check = calloc(1, sizeof *seg_check);
+    return objbuf && route_check && wo_check && seg_check;
 }
 
 static int put_end(cc_link_t *l)
@@ -275,8 +300,9 @@ static int put_end(cc_link_t *l)
         close_put(l, 1);
         return CC_ST_BAD_CRC;
     }
-    int ok = l->put_kind == 1 ? cc_cw1_decode(objbuf, (size_t)n, wo_check) == CC_CW1_OK
-                              : cc_cr1_decode(objbuf, (size_t)n, route_check) == CC_CR1_OK;
+    int ok = l->put_kind == 1   ? cc_cw1_decode(objbuf, (size_t)n, wo_check) == CC_CW1_OK
+             : l->put_kind == 2 ? cc_cr1_decode(objbuf, (size_t)n, route_check) == CC_CR1_OK
+                                : cc_cg1_decode(objbuf, (size_t)n, seg_check) == CC_CG1_OK;
     if (!ok || memcmp(objbuf + 4, l->put_id, 8) != 0) {
         close_put(l, 1);
         return CC_ST_BAD_OBJECT;
@@ -296,6 +322,30 @@ static int put_end(cc_link_t *l)
         fs->remove(fs, tmp);
         return CC_ST_IO_ERROR;
     }
+    if (l->host.object_stored)
+        l->host.object_stored(l->host.ctx, l->put_kind, l->put_id);
+    return CC_ST_OK;
+}
+
+/* WIND_SET: t0 u32, step_min u16, n u8, then n entries of 3 u16. Nothing changes on BAD_ARG. */
+static int wind_set(cc_link_t *l, const uint8_t *p, size_t pl)
+{
+    if (pl < 7 || p[6] > CC_WIND_MAX || pl != 7 + 6u * p[6])
+        return CC_ST_BAD_ARG;
+    uint32_t t0 = cc_get_u32(p);
+    uint16_t step = cc_get_u16(p + 4);
+    int n = p[6];
+    if (n && (step < CC_WIND_STEP_MIN || step > CC_WIND_STEP_MAX))
+        return CC_ST_BAD_ARG;
+    cc_wind_entry_t e[CC_WIND_MAX];
+    for (int i = 0; i < n; i++) {
+        const uint8_t *q = p + 7 + 6 * i;
+        e[i] = (cc_wind_entry_t){cc_get_u16(q), cc_get_u16(q + 2), cc_get_u16(q + 4)};
+        if (e[i].from_deg > 359 || e[i].speed_x10 > CC_WIND_SPEED_MAX_X10 || e[i].gust_x10 > CC_WIND_SPEED_MAX_X10)
+            return CC_ST_BAD_ARG;
+    }
+    if (l->host.set_wind)
+        l->host.set_wind(l->host.ctx, t0, step, n, e);
     return CC_ST_OK;
 }
 
@@ -318,8 +368,9 @@ size_t cc_link_handle(cc_link_t *l, const uint8_t *m, size_t len, uint32_t now_m
         r8(&r, CC_ST_BAD_OPCODE);
         return r.n;
     }
-    int busy_ok = op == CC_OP_HELLO || op == CC_OP_FTP_GET || op == CC_OP_TIME_SET || op == CC_OP_OBJ_LIST;
-    int known = op == CC_OP_HELLO || op == CC_OP_FTP_GET || op == CC_OP_FTP_SET || op == CC_OP_TIME_SET ||
+    int busy_ok = op == CC_OP_HELLO || op == CC_OP_FTP_GET || op == CC_OP_TIME_SET || op == CC_OP_OBJ_LIST ||
+                  op == CC_OP_CAPS_GET || op == CC_OP_WIND_SET;
+    int known = (op >= CC_OP_HELLO && op <= CC_OP_WIND_SET) ||
                 (op >= CC_OP_OBJ_LIST && op <= CC_OP_OBJ_DELETE) || (op >= CC_OP_RIDE_LIST && op <= CC_OP_RIDE_DELETE);
     if (!known) {
         r8(&r, CC_ST_BAD_OPCODE);
@@ -365,8 +416,19 @@ size_t cc_link_handle(cc_link_t *l, const uint8_t *m, size_t len, uint32_t now_m
         l->lib_changes++; /* History's dates are local: computed with this offset when the list is built */
         r8(&r, CC_ST_OK);
         return r.n;
+    case CC_OP_CAPS_GET: {
+        int sf = CC_MAX_SEGMENTS - cc_objects_count(fs, 3);
+        r8(&r, CC_ST_OK);
+        r16(&r, CC_CAP_SEGMENTS | CC_CAP_WIND);
+        r8(&r, CC_MAX_SEGMENTS);
+        r8(&r, (uint32_t)(sf < 0 ? 0 : sf));
+        return r.n;
+    }
+    case CC_OP_WIND_SET:
+        r8(&r, (uint32_t)wind_set(l, p, pl));
+        return r.n;
     case CC_OP_OBJ_LIST: {
-        if (pl < 1 || (p[0] != 1 && p[0] != 2)) { r8(&r, CC_ST_BAD_ARG); return r.n; }
+        if (pl < 1 || !kind_ok(p[0])) { r8(&r, CC_ST_BAD_ARG); return r.n; }
         r8(&r, CC_ST_OK);
         olist_t L = {&r, fs, p[0], (int)r.n, 0};
         r8(&r, 0);
@@ -378,14 +440,14 @@ size_t cc_link_handle(cc_link_t *l, const uint8_t *m, size_t len, uint32_t now_m
         if (pl < 17) { r8(&r, CC_ST_BAD_ARG); return r.n; }
         uint8_t kind = p[0];
         uint32_t size = cc_get_u32(p + 9), crc = cc_get_u32(p + 13);
-        if (kind != 1 && kind != 2) { r8(&r, CC_ST_BAD_ARG); return r.n; }
+        if (!kind_ok(kind)) { r8(&r, CC_ST_BAD_ARG); return r.n; }
         close_put(l, 1); /* aborts any earlier session */
-        if (size > (kind == 1 ? (uint32_t)CC_WO_OBJ_MAX : (uint32_t)CC_RT_OBJ_MAX)) { r8(&r, CC_ST_TOO_BIG); return r.n; }
+        if (size > kind_max_bytes(kind)) { r8(&r, CC_ST_TOO_BIG); return r.n; }
         if (size < 12) { r8(&r, CC_ST_BAD_ARG); return r.n; }
         char fin[64], tmp[64];
         cc_object_path(fin, sizeof fin, p + 1, kind);
         if (file_exists(fs, fin)) { r8(&r, CC_ST_EXISTS); return r.n; }
-        if (cc_objects_count(fs, kind) >= (kind == 1 ? CC_MAX_WORKOUTS : CC_MAX_ROUTES)) { r8(&r, CC_ST_FULL); return r.n; }
+        if (cc_objects_count(fs, kind) >= kind_max_count(kind)) { r8(&r, CC_ST_FULL); return r.n; }
         if (fs->free_bytes(fs) < (int64_t)size + 4096) { r8(&r, CC_ST_FULL); return r.n; }
         fs->mkdir(fs, "objects");
         cc_object_path(tmp, sizeof tmp, p + 1, 0);
@@ -429,7 +491,7 @@ size_t cc_link_handle(cc_link_t *l, const uint8_t *m, size_t len, uint32_t now_m
         return r.n;
     }
     case CC_OP_OBJ_DELETE: {
-        if (pl < 9 || (p[0] != 1 && p[0] != 2)) { r8(&r, CC_ST_BAD_ARG); return r.n; }
+        if (pl < 9 || !kind_ok(p[0])) { r8(&r, CC_ST_BAD_ARG); return r.n; }
         char fin[64];
         cc_object_path(fin, sizeof fin, p + 1, p[0]);
         if (fs->remove(fs, fin) != 0) { r8(&r, CC_ST_NOT_FOUND); return r.n; }

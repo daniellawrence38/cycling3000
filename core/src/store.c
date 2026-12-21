@@ -18,7 +18,7 @@ void cc_ride_path(char *out, int cap, uint32_t ride_id, const char *ext)
 void cc_object_path(char *out, int cap, const uint8_t id[8], int kind)
 {
     snprintf(out, (size_t)cap, "objects/%02x%02x%02x%02x%02x%02x%02x%02x.%s", id[0], id[1], id[2], id[3], id[4], id[5],
-             id[6], id[7], kind == 1 ? "cw1" : kind == 2 ? "cr1" : "tmp");
+             id[6], id[7], kind == 1 ? "cw1" : kind == 2 ? "cr1" : kind == 3 ? "cg1" : "tmp");
 }
 
 /* ------------------------------------------------------------------ meta */

@@ -6,6 +6,7 @@
 
 #include "cc700/link.h"
 #include "cc700/nav.h"
+#include "cc700/segment.h"
 #include "cc700/store.h"
 #include "cc700/util.h"
 #include "cc700/workout.h"
@@ -19,7 +20,10 @@ static int h_state, h_batt = 68;
 static uint16_t h_ftp = 200;
 static uint32_t h_time;
 static int16_t h_tz;
-static int h_deleted_kind;
+static int h_deleted_kind, h_stored_kind, h_winds, h_wind_n;
+static uint32_t h_wind_t0;
+static uint16_t h_wind_step;
+static cc_wind_entry_t h_wind[CC_WIND_MAX];
 
 static int hs(void *c) { (void)c; return h_state; }
 static int hb(void *c) { (void)c; return h_batt; }
@@ -27,6 +31,16 @@ static uint16_t hg(void *c) { (void)c; return h_ftp; }
 static int hf(void *c, uint16_t f) { (void)c; if (h_state) return -1; h_ftp = f; return 0; }
 static void ht(void *c, uint32_t u, int16_t tz) { (void)c; h_time = u; h_tz = tz; }
 static void hd(void *c, int k, const uint8_t id[8]) { (void)c; (void)id; h_deleted_kind = k; }
+static void hos(void *c, int k, const uint8_t id[8]) { (void)c; (void)id; h_stored_kind = k; }
+static void hw(void *c, uint32_t t0, uint16_t step, int n, const cc_wind_entry_t *e)
+{
+    (void)c;
+    h_winds++;
+    h_wind_t0 = t0;
+    h_wind_step = step;
+    h_wind_n = n;
+    memcpy(h_wind, e, (size_t)n * sizeof *e);
+}
 
 /* Collected packets from the server */
 static uint8_t txbuf[200000];
@@ -58,7 +72,7 @@ void setUp(void)
     h_state = 0;
     h_batt = 68;
     h_ftp = 200;
-    cc_link_host_t host = {hs, hb, hg, hf, ht, hd, NULL};
+    cc_link_host_t host = {hs, hb, hg, hf, ht, hd, hw, hos, NULL};
     cc_link_init(&lk, fs, &host, tx, NULL, 23);
     txlen = 0;
     txpkts = 0;
@@ -402,11 +416,11 @@ static void test_each_request(void)
     TEST_ASSERT_EQUAL_HEX8(2, resp[8]); /* state paused */
     h_state = 0;
     /* Unknown opcodes */
-    m[0] = 0x05; call(m, 2); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_OPCODE, st());
+    m[0] = 0x07; call(m, 2); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_OPCODE, st()); /* 0x05 and 0x06 are CAPS_GET, WIND_SET */
     m[0] = 0x7F; call(m, 2); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_OPCODE, st());
     TEST_ASSERT_EQUAL_HEX8(0xFF, resp[0]);
     /* OBJ_LIST: bad kind; contents */
-    m[0] = 0x10; m[2] = 3; call(m, 3); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_ARG, st());
+    m[0] = 0x10; m[2] = 4; call(m, 3); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_ARG, st());
     put_object(w1, w1n, 1, 512);
     m[0] = 0x10; m[2] = 1; call(m, 3);
     TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
@@ -419,7 +433,7 @@ static void test_each_request(void)
     TEST_ASSERT_EQUAL_HEX8(10, resp[40]);
     m[2] = 2; call(m, 3); TEST_ASSERT_EQUAL_HEX8(0, resp[3]);
     /* OBJ_PUT_BEGIN errors: bad kind, too big, full, short */
-    uint8_t b[19] = {0x11, 1, 3};
+    uint8_t b[19] = {0x11, 1, 4};
     call(b, 19); TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_ARG, st());
     b[2] = 1; cc_put_u32(b + 11, 4097); call(b, 19); TEST_ASSERT_EQUAL_HEX8(CC_ST_TOO_BIG, st());
     b[2] = 2; cc_put_u32(b + 11, 131073); call(b, 19); TEST_ASSERT_EQUAL_HEX8(CC_ST_TOO_BIG, st());
@@ -556,7 +570,7 @@ static void test_atomic_commit_fault_at_each_write(void)
     TEST_ASSERT_TRUE(clean_ok);
     for (int nth = 1; nth <= 8; nth++) {
         memfs_reset(fs);
-        cc_link_host_t host = {hs, hb, hg, hf, ht, hd, NULL};
+        cc_link_host_t host = {hs, hb, hg, hf, ht, hd, hw, hos, NULL};
         cc_link_init(&lk, fs, &host, tx, NULL, 23);
         memfs_fail_writes_from(fs, nth);
         uint8_t m[300];
@@ -592,7 +606,7 @@ static void test_atomic_commit_fault_at_each_write(void)
     /* Power cut at every byte of the upload, then boot: old state or new, and no .tmp left */
     for (int64_t cut = 0; cut <= (int64_t)w1n + 2; cut++) {
         memfs_reset(fs);
-        cc_link_host_t host = {hs, hb, hg, hf, ht, hd, NULL};
+        cc_link_host_t host = {hs, hb, hg, hf, ht, hd, hw, hos, NULL};
         cc_link_init(&lk, fs, &host, tx, NULL, 247);
         memfs_cut_after_bytes(fs, cut);
         uint8_t m[300];
@@ -808,6 +822,224 @@ static void test_lib_changes(void)
     TEST_ASSERT_EQUAL_UINT32(5, lk.lib_changes);
 }
 
+/* ------------------------------------------------------------------ docs/PROTOCOL-EXT.md */
+static size_t make_segment(uint8_t *out, size_t cap, const char *name, int north, uint32_t best_ms)
+{
+    int32_t lat[3] = {-320000000, -320000000 + north, -320000000 + 2 * north};
+    int32_t lon[3] = {1160000000, 1160000000, 1160000000};
+    int16_t ele[3] = {100, 200, 300};
+    uint16_t best[3] = {0, (uint16_t)(best_ms / 200), (uint16_t)(best_ms / 100)};
+    return cc_cg1_encode(name, CC_SG_CLIMB, lat, lon, 3, 400, 20, 50, best_ms ? 1793000000u : 0, ele,
+                         best_ms ? best : NULL, out, cap);
+}
+
+static void begin_segment(const uint8_t *obj, size_t n, uint32_t size)
+{
+    uint8_t m[19] = {0x11, 1, 3};
+    memcpy(m + 3, obj + 4, 8);
+    cc_put_u32(m + 11, size);
+    cc_put_u32(m + 15, cc_crc32(obj, n));
+    call(m, 19);
+}
+
+static void test_caps_get(void)
+{
+    uint8_t m[] = {0x05, 0x21, 0xAA}; /* a trailing byte is ignored */
+    call(m, 2);
+    uint8_t want[7];
+    hex_to_bytes("85 21 00 03 00 28 28", want, 7);
+    TEST_ASSERT_EQUAL_size_t(7, resp_n);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, resp, 7);
+    uint8_t obj[256];
+    size_t n = make_segment(obj, sizeof obj, "Hill", 1800, 0);
+    put_object(obj, n, 3, 64);
+    h_state = 1; /* allowed while riding */
+    call(m, 3);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    TEST_ASSERT_EQUAL_HEX8(40, resp[5]);
+    TEST_ASSERT_EQUAL_HEX8(39, resp[6]);
+}
+
+static void wind_msg(uint8_t *m, size_t *len, uint32_t t0, uint16_t step, int n)
+{
+    m[0] = 0x06;
+    m[1] = 1;
+    cc_put_u32(m + 2, t0);
+    cc_put_u16(m + 6, step);
+    m[8] = (uint8_t)n;
+    for (int i = 0; i < n; i++) {
+        cc_put_u16(m + 9 + 6 * i, (uint16_t)(10 * i));
+        cc_put_u16(m + 11 + 6 * i, (uint16_t)(100 + i));
+        cc_put_u16(m + 13 + 6 * i, (uint16_t)(200 + i));
+    }
+    *len = 9 + 6u * (size_t)n;
+}
+
+static void test_wind_set(void)
+{
+    static uint8_t m[256];
+    size_t n;
+    h_winds = 0;
+    h_state = 1; /* while recording */
+    wind_msg(m, &n, 1793000000u, 60, 24);
+    call(m, n);
+    TEST_ASSERT_EQUAL_size_t(3, resp_n);
+    TEST_ASSERT_EQUAL_HEX8(0x86, resp[0]);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    TEST_ASSERT_EQUAL_INT(1, h_winds);
+    TEST_ASSERT_EQUAL_UINT32(1793000000u, h_wind_t0);
+    TEST_ASSERT_EQUAL_UINT16(60, h_wind_step);
+    TEST_ASSERT_EQUAL_INT(24, h_wind_n);
+    TEST_ASSERT_EQUAL_UINT16(230, h_wind[23].from_deg);
+    TEST_ASSERT_EQUAL_UINT16(123, h_wind[23].speed_x10);
+    TEST_ASSERT_EQUAL_UINT16(223, h_wind[23].gust_x10);
+    wind_msg(m, &n, 0, 0, 0); /* clears; the step is ignored */
+    call(m, n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    TEST_ASSERT_EQUAL_INT(0, h_wind_n);
+#define BAD_WIND()                                                                                                  \
+    do {                                                                                                            \
+        call(m, n);                                                                                                 \
+        TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_ARG, st());                                                                \
+    } while (0)
+    h_winds = 0;
+    wind_msg(m, &n, 1, 60, 25); BAD_WIND();
+    wind_msg(m, &n, 1, 9, 1); BAD_WIND();
+    wind_msg(m, &n, 1, 181, 1); BAD_WIND();
+    wind_msg(m, &n, 1, 60, 2); n--; BAD_WIND();
+    wind_msg(m, &n, 1, 60, 2); n++; BAD_WIND();
+    n = 8; BAD_WIND();
+    wind_msg(m, &n, 1, 60, 2); cc_put_u16(m + 15, 360); BAD_WIND();
+    wind_msg(m, &n, 1, 60, 2); cc_put_u16(m + 17, 3001); BAD_WIND();
+    wind_msg(m, &n, 1, 60, 2); cc_put_u16(m + 19, 3001); BAD_WIND();
+    TEST_ASSERT_EQUAL_INT(0, h_winds); /* a refused message changes nothing */
+    wind_msg(m, &n, 1, 10, 1); cc_put_u16(m + 9, 359); cc_put_u16(m + 11, 3000);
+    call(m, n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    lk.host.set_wind = NULL; /* a host without it */
+    call(m, n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+}
+
+static void test_segment_objects(void)
+{
+    uint8_t obj[256];
+    size_t n = make_segment(obj, sizeof obj, "Old Mill Rd", 1800, 83400);
+    h_stored_kind = h_deleted_kind = 0;
+    put_object(obj, n, 3, 100);
+    TEST_ASSERT_EQUAL_INT(3, h_stored_kind);
+    TEST_ASSERT_EQUAL_INT(1, cc_objects_count(fs, 3));
+    TEST_ASSERT_EQUAL_INT(0, cc_objects_count(fs, 1));
+    TEST_ASSERT_EQUAL_INT(0, cc_objects_count(fs, 2));
+    uint8_t ls[3] = {0x10, 1, 3};
+    h_state = 1; /* listing is allowed while riding */
+    call(ls, 3);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    TEST_ASSERT_EQUAL_HEX8(1, resp[3]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(obj + 4, resp + 4, 8);
+    TEST_ASSERT_EQUAL_UINT32(n, cc_get_u32(resp + 12));
+    TEST_ASSERT_EQUAL_HEX8(11, resp[16]);
+    TEST_ASSERT_EQUAL_MEMORY("Old Mill Rd", resp + 17, 11);
+    TEST_ASSERT_EQUAL_UINT32(400, cc_get_u32(resp + 28));
+    TEST_ASSERT_EQUAL_UINT16(20, cc_get_u16(resp + 32));
+    TEST_ASSERT_EQUAL_UINT16(834, cc_get_u16(resp + 34));
+    TEST_ASSERT_EQUAL_size_t(36, resp_n);
+    /* put and delete are not */
+    begin_segment(obj, n, (uint32_t)n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_BUSY, st());
+    uint8_t del[11] = {0x14, 2, 3};
+    memcpy(del + 3, obj + 4, 8);
+    call(del, 11);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_BUSY, st());
+    h_state = 0;
+    begin_segment(obj, n, (uint32_t)n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_EXISTS, st());
+    begin_segment(obj, n, 4097);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_TOO_BIG, st());
+    call(del, 11);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_OK, st());
+    TEST_ASSERT_EQUAL_INT(3, h_deleted_kind);
+    TEST_ASSERT_EQUAL_INT(0, cc_objects_count(fs, 3));
+    /* without a best time it lists 0; a broken object is refused and leaves nothing */
+    n = make_segment(obj, sizeof obj, "No best", 1800, 0);
+    put_object(obj, n, 3, 4000);
+    call(ls, 3);
+    TEST_ASSERT_EQUAL_UINT16(0, cc_get_u16(resp + resp_n - 2));
+    memfs_reset(fs);
+    obj[12] = 9; /* kind */
+    cc_object_id(obj, n, obj + 4);
+    begin_segment(obj, n, (uint32_t)n);
+    uint8_t d[300] = {0x12, 2};
+    cc_put_u32(d + 2, 0);
+    memcpy(d + 6, obj, n);
+    call(d, 6 + n);
+    uint8_t e[2] = {0x13, 3};
+    call(e, 2);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_BAD_OBJECT, st());
+    TEST_ASSERT_EQUAL_INT(0, memfs_count(fs, "objects/"));
+    /* 40 and no more */
+    for (int i = 0; i < 40; i++) {
+        char p[64];
+        uint8_t id[8] = {7, 7, 7, 7, 7, 7, 7, (uint8_t)i};
+        cc_object_path(p, sizeof p, id, 3);
+        memfs_put(fs, p, obj, (uint32_t)n);
+    }
+    n = make_segment(obj, sizeof obj, "Forty first", 1900, 0);
+    begin_segment(obj, n, (uint32_t)n);
+    TEST_ASSERT_EQUAL_HEX8(CC_ST_FULL, st());
+    uint8_t caps[2] = {0x05, 1};
+    call(caps, 2);
+    TEST_ASSERT_EQUAL_HEX8(0, resp[6]);
+    call(ls, 3);
+    TEST_ASSERT_EQUAL_HEX8(40, resp[3]);
+}
+
+/* The power goes at every byte of a segment upload, and at every change to the disk: the object is
+   there whole or not at all, and boot leaves no .tmp. */
+static void test_segment_power_cut(void)
+{
+    uint8_t obj[256];
+    size_t n = make_segment(obj, sizeof obj, "Cut", 1800, 83400);
+    char fin[64];
+    cc_object_path(fin, sizeof fin, obj + 4, 3);
+    int committed = 0, lost = 0;
+    for (int mode = 0; mode < 2; mode++)
+        for (int64_t cut = 0; cut <= (int64_t)n + 8; cut++) {
+            memfs_reset(fs);
+            cc_link_host_t host = {hs, hb, hg, hf, ht, hd, hw, hos, NULL};
+            cc_link_init(&lk, fs, &host, tx, NULL, 247);
+            if (mode == 0)
+                memfs_cut_after_bytes(fs, cut);
+            else if (cut)
+                memfs_cut_at_op(fs, cut);
+            uint8_t m[300] = {0x11, 1, 3};
+            memcpy(m + 3, obj + 4, 8);
+            cc_put_u32(m + 11, (uint32_t)n);
+            cc_put_u32(m + 15, cc_crc32(obj, n));
+            call(m, 19);
+            m[0] = 0x12;
+            cc_put_u32(m + 2, 0);
+            memcpy(m + 6, obj, n);
+            call(m, 6 + n);
+            m[0] = 0x13;
+            call(m, 2);
+            memfs_power_cycle(fs);
+            cc_store_boot(fs, 200);
+            uint32_t len;
+            const uint8_t *b = memfs_data(fs, fin, &len);
+            if (b) {
+                TEST_ASSERT_EQUAL_size_t(n, len);
+                TEST_ASSERT_EQUAL_HEX8_ARRAY(obj, b, n);
+                committed++;
+            } else {
+                lost++;
+            }
+            TEST_ASSERT_EQUAL_INT(b ? 1 : 0, memfs_count(fs, "objects/"));
+        }
+    TEST_ASSERT_GREATER_THAN(0, committed);
+    TEST_ASSERT_GREATER_THAN(0, lost);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -823,5 +1055,9 @@ int main(void)
     RUN_TEST(test_retention);
     RUN_TEST(test_full_io_and_reserved_id);
     RUN_TEST(test_events);
+    RUN_TEST(test_caps_get);
+    RUN_TEST(test_wind_set);
+    RUN_TEST(test_segment_objects);
+    RUN_TEST(test_segment_power_cut);
     return UNITY_END();
 }
