@@ -27,6 +27,15 @@ static inline int64_t cc_div_half_up(int64_t a, int64_t d)
     return cc_floordiv(a * 2 + d, 2 * d);
 }
 
+/* Milliseconds from `then` to `now` on the 32-bit clock. Negative when `then` is up to 10 minutes ahead:
+ * a sample is stamped when it arrives, which can be after the `now` a tick was given, or after the second
+ * boundary being caught up on following a stall. A plain unsigned `now - then` reads that as 49 days. */
+static inline int64_t cc_ms_since(uint32_t now, uint32_t then)
+{
+    uint32_t d = now - then;
+    return d > UINT32_MAX - 600000u ? (int64_t)d - 4294967296LL : (int64_t)d;
+}
+
 /* CRC-32 (IEEE 802.3, reflected, init FFFFFFFF, xorout FFFFFFFF). Incremental: pass 0 to start. */
 uint32_t cc_crc32_update(uint32_t crc, const void *data, size_t len);
 static inline uint32_t cc_crc32(const void *data, size_t len) { return cc_crc32_update(0, data, len); }

@@ -38,7 +38,7 @@ int cc_reasm_feed(cc_reasm_t *r, const uint8_t *pkt, size_t len, uint32_t now_ms
     uint8_t h = pkt[0];
     int start = (h & 0x80) != 0, end = (h & 0x40) != 0;
     uint8_t ctr = h & 0x3F;
-    if (r->active && now_ms - r->last_ms > CC_LINK_GAP_MS)
+    if (r->active && cc_ms_since(now_ms, r->last_ms) > CC_LINK_GAP_MS)
         r->active = 0; /* 2 s of silence: drop the partial message */
     if (start) {
         r->active = 1; /* a START always begins a new message */
@@ -156,7 +156,7 @@ void cc_link_rx(cc_link_t *l, const uint8_t *pkt, size_t len, uint32_t now_ms)
 
 void cc_link_tick(cc_link_t *l, uint32_t now_ms)
 {
-    if (l->put_open && now_ms - l->put_last_ms > CC_LINK_PUT_IDLE_MS)
+    if (l->put_open && cc_ms_since(now_ms, l->put_last_ms) > CC_LINK_PUT_IDLE_MS)
         close_put(l, 1);
 }
 

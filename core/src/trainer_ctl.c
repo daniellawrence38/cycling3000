@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "cc700/provisional.h"
+#include "cc700/util.h"
 
 static int null_write(void *ctx, const uint8_t *buf, size_t len)
 {
@@ -52,7 +53,7 @@ int cc_tctl_on_ibd(cc_tctl_t *c, uint32_t now_ms, const uint8_t *b, size_t n)
     cc_ftms_ibd_t part;
     if (!cc_ftms_parse_ibd(b, n, &part))
         return 0;
-    if (!c->ibd_have || now_ms - c->ibd_ms > CC_TRAINER_STALE_MS)
+    if (!c->ibd_have || cc_ms_since(now_ms, c->ibd_ms) > CC_TRAINER_STALE_MS)
         memset(&c->ibd, 0, sizeof c->ibd); /* old fields are not carried into a new run of data */
     cc_ftms_ibd_merge(&c->ibd, &part);
     c->ibd_ms = now_ms;
@@ -72,7 +73,7 @@ void cc_tctl_on_status(cc_tctl_t *c, uint32_t now_ms, const uint8_t *b, size_t n
 
 int cc_tctl_fresh(const cc_tctl_t *c, uint32_t now_ms)
 {
-    return c->linked && c->ibd_have && now_ms - c->ibd_ms <= CC_TRAINER_STALE_MS;
+    return c->linked && c->ibd_have && cc_ms_since(now_ms, c->ibd_ms) <= CC_TRAINER_STALE_MS;
 }
 
 cc_trainer_mode_t cc_tctl_mode_for(const cc_tctl_t *c, const cc_tctl_in_t *in)

@@ -274,6 +274,23 @@ static uint32_t free_id(hal_fs_t *fs, uint32_t id)
     return id;
 }
 
+static int same_file(hal_fs_t *fs, const char *path, uint32_t size, uint32_t crc)
+{
+    hal_file_t f = fs->open(fs, path, HAL_FS_READ);
+    if (f < 0)
+        return 0;
+    uint32_t c = 0;
+    uint8_t b[512];
+    int32_t n = 0;
+    if (fs->size(fs, f) == (int32_t)size)
+        while ((n = fs->read(fs, f, b, sizeof b)) > 0)
+            c = cc_crc32_update(c, b, (size_t)n);
+    else
+        n = -1;
+    fs->close(fs, f);
+    return n == 0 && c == crc;
+}
+
 static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flags, const cc_fit_summary_t *s,
                     uint32_t crc, uint32_t size, cc_ride_meta_t *out)
 {
@@ -302,7 +319,7 @@ int cc_ride_finish(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id, uint32_t end_ts,
         return -1;
     /* A ride started without UTC is renamed to its corrected start time once the offset is known */
     int correct = have_offset && (offset != 0 || ride_id < CC_FIT_PROVISIONAL_BASE);
-    uint32_t new_id = correct ? free_id(fs, w->session.start_ts + (uint32_t)offset) : ride_id;
+    uint32_t new_id = correct ? free_id(fs, cc_fit_real_ts(w->session.start_ts, offset)) : ride_id;
     char fin[64];
     cc_ride_path(fin, sizeof fin, new_id, ".fit");
     cc_fit_summary_t s;
@@ -358,7 +375,16 @@ int cc_store_boot(hal_fs_t *fs)
 
     int recovered = 0;
     static uint32_t ids[64];
-    int n = list_suffix(fs, ".fit.part", ids, 64);
+    /* A work file with no .part: earlier firmware deleted the .part before it renamed the work file, so a
+       power cut in between left the ride here. It holds every message, so it recovers like a .part. */
+    int n = list_suffix(fs, ".fit.rec", ids, 64);
+    for (int i = 0; i < n; i++) {
+        char part[64], work[64];
+        cc_ride_path(part, sizeof part, ids[i], ".fit.part");
+        cc_ride_path(work, sizeof work, ids[i], ".fit.rec");
+        fs->rename(fs, work, part); /* fails if the .part is there: then the work file is rebuilt from it */
+    }
+    n = list_suffix(fs, ".fit.part", ids, 64);
     for (int i = 0; i < n; i++) {
         int32_t off = 0;
         int have = read_offset(fs, ids[i], &off);
@@ -371,14 +397,20 @@ int cc_store_boot(hal_fs_t *fs)
          * never given real time. */
         int time_unknown = !have && ids[i] < CC_FIT_PROVISIONAL_BASE;
         int rc = cc_fit_recover(fs, part, work, NULL, have ? off : 0, &s, &crc, &size);
-        uint32_t new_id = ids[i];
-        if (rc == 0 && have) {
-            new_id = free_id(fs, s.start_ts);
-        }
+        uint32_t new_id = have ? s.start_ts : ids[i];
         if (rc == 0) {
+            /* The same .part always recovers to the same bytes, so if they are already there the power
+               went after the rename below and before the .part was deleted. */
             cc_ride_path(fin, sizeof fin, new_id, ".fit");
-            if (fs->rename(fs, work, fin) != 0)
-                continue;
+            if (same_file(fs, fin, size, crc)) {
+                fs->remove(fs, work);
+            } else {
+                new_id = free_id(fs, new_id);
+                cc_ride_path(fin, sizeof fin, new_id, ".fit");
+                if (fs->rename(fs, work, fin) != 0)
+                    continue;
+            }
+            fs->remove(fs, part);
             complete(fs, ids[i], new_id, (uint8_t)(CC_RIDE_RECOVERED | (time_unknown ? CC_RIDE_TIME_UNKNOWN : 0)), &s,
                      crc, size, NULL);
             recovered++;
@@ -386,6 +418,18 @@ int cc_store_boot(hal_fs_t *fs)
             cc_ride_path(p, sizeof p, ids[i], ".time");
             fs->remove(fs, p);
         }
+    }
+
+    /* A .time whose ride is saved: the power went before it was deleted. A later ride given the same
+       counter ID would take its offset. */
+    static uint32_t parts[64];
+    int np = list_suffix(fs, ".fit.part", parts, 64);
+    n = list_suffix(fs, ".time", ids, 64);
+    for (int i = 0; i < n; i++) {
+        if (np == 64 || bsearch(&ids[i], parts, (size_t)np, sizeof parts[0], cmp_u32))
+            continue; /* its ride is still to be recovered */
+        cc_ride_path(p, sizeof p, ids[i], ".time");
+        fs->remove(fs, p);
     }
 
     /* A .fit without .meta: power cut between the rename and the meta write */

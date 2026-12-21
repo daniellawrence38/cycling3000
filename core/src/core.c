@@ -29,7 +29,8 @@ typedef struct {
     int power_alerted;
     /* GNSS */
     hal_gnss_fix_t fix;
-    int fix_fresh;                /* a fix arrived since the last second boundary */
+    int fix_have;
+    uint32_t fix_ms;              /* when the last fix arrived */
     uint32_t spd[3];
     uint8_t spd_ok[3];
     int spd_head;
@@ -59,6 +60,10 @@ typedef struct {
     int32_t offset;
     cc_fit_t fit;
     int storage_failing, storage_alerted;
+    /* a finished ride the disk refused: saved again every 10 s, at the next START and at power-off */
+    int unsaved;
+    uint32_t unsaved_end_ts;
+    int32_t unsaved_ascent;
     uint32_t storage_since_ms;
     int lowbatt15, lowbatt5;
     cc_alerts_t al;
@@ -91,7 +96,10 @@ static void *g_trn_ctx;
 static uint32_t hal_now_ms_hint; /* the latest now_ms the core has seen */
 
 /* ------------------------------------------------------------------ helpers */
-static uint32_t utc_now(uint32_t now_ms) { return S.utc_val + (now_ms - S.utc_at_ms) / 1000u; }
+static uint32_t utc_now(uint32_t now_ms)
+{
+    return S.utc_val + (uint32_t)cc_floordiv(cc_ms_since(now_ms, S.utc_at_ms), 1000);
+}
 
 static uint32_t ts_now(uint32_t now_ms)
 {
@@ -307,6 +315,8 @@ void cc_on_power_sample(uint32_t now_ms, int32_t watts, int has_crank, uint16_t 
 
 void cc_on_hr_sample(uint32_t now_ms, int32_t bpm)
 {
+    if (bpm <= 0)
+        return; /* a strap without skin contact sends 0: no reading, never a heart rate of 0 (brief 5.1) */
     S.hrs_ms = now_ms;
     S.hrs_have = 1;
     cc_sensors_hr(&S.sens, now_ms, bpm);
@@ -343,13 +353,13 @@ void cc_on_trainer_ibd(uint32_t now_ms, const uint8_t *b, size_t n)
     if (!cc_ftms_parse_ibd(b, n, &part) || !cc_tctl_on_ibd(&S.trn, now_ms, b, n))
         return;
     /* Only the fields this notification carried: a trainer may split a record (More Data). */
-    int pm_live = S.pm_have && now_ms - S.pm_ms < CC_TRAINER_DEFER_MS;
+    int pm_live = S.pm_have && cc_ms_since(now_ms, S.pm_ms) < CC_TRAINER_DEFER_MS;
     if (part.has_power && !pm_live) {
         cc_sensors_power(&S.sens, now_ms, part.power_w, 0, 0, 0);
         if (part.has_cadence)
             cc_sensors_cadence_direct(&S.sens, now_ms, part.cadence_x2 / 2);
     }
-    int hr_live = S.hrs_have && now_ms - S.hrs_ms < CC_TRAINER_DEFER_MS;
+    int hr_live = S.hrs_have && cc_ms_since(now_ms, S.hrs_ms) < CC_TRAINER_DEFER_MS;
     if (part.has_hr && part.hr_bpm > 0 && !hr_live) /* 0 means no strap paired to the trainer */
         cc_sensors_hr(&S.sens, now_ms, part.hr_bpm);
     if (part.has_speed) {
@@ -385,7 +395,8 @@ int cc_cmd_trainer_shift(int dir)
 void cc_on_gnss(uint32_t now_ms, const hal_gnss_fix_t *fix)
 {
     S.fix = *fix;
-    S.fix_fresh = 1;
+    S.fix_have = 1;
+    S.fix_ms = now_ms;
     if (fix->utc_seconds) {
         S.utc_val = fix->utc_seconds;
         S.utc_at_ms = now_ms;
@@ -431,10 +442,34 @@ static void reset_ride(void)
     for (int i = 0; i < CC_MH_COUNT; i++) cc_mhist_reset(&S.mh[i]);
 }
 
+/* Saves the finished ride in S.fit. Returns 0, or -1 with the ride still in S.fit to try again. */
+static int save_ride(void)
+{
+    cc_ride_meta_t m;
+    int time_known = !S.provisional || S.offset_known;
+    if (cc_ride_finish(S.fs, &S.fit, S.ride_id, S.unsaved_end_ts, S.unsaved_ascent, time_known,
+                       S.provisional ? S.offset : 0, &m) != 0) {
+        S.unsaved = 1;
+        S.storage_alerted = 1;
+        return -1;
+    }
+    S.unsaved = 0;
+    S.storage_failing = S.storage_alerted = 0;
+    S.summary = m;
+    S.saved_seq++;
+    return 0;
+}
+
 int cc_cmd_start(uint32_t now_ms)
 {
     if (S.state != CC_RS_READY)
         return -1;
+    if (S.unsaved && save_ride() != 0) {
+        /* Still refused: leave its .part for the next boot, and let go of the file. */
+        if (S.fit.open)
+            S.fs->close(S.fs, S.fit.f);
+        S.unsaved = 0;
+    }
     reset_ride();
     char p[64];
     S.fs->mkdir(S.fs, "rides");
@@ -526,16 +561,13 @@ static void after_ride(void)
 static void do_finish(uint32_t now_ms, int show_summary)
 {
     S.state = CC_RS_SAVING;
-    int32_t ascent = S.alt.have ? (int32_t)lroundf(S.alt.ascent) : -1;
-    int time_known = !S.provisional || S.offset_known;
+    S.unsaved_end_ts = ts_now(now_ms);
+    S.unsaved_ascent = S.alt.have ? (int32_t)lroundf(S.alt.ascent) : -1;
     memset(&S.summary, 0, sizeof S.summary);
-    if (cc_ride_finish(S.fs, &S.fit, S.ride_id, ts_now(now_ms), ascent, time_known, S.provisional ? S.offset : 0,
-                       &S.summary) != 0) {
-        /* The .part stays and is recovered at the next boot; show what we have. */
+    if (save_ride() != 0) {
+        /* Show what we have. If no retry works either, the .part is recovered at the next boot. */
         S.summary.ride_id = S.ride_id;
         cc_fit_summary(&S.fit, &S.summary.sum);
-    } else {
-        S.saved_seq++;
     }
     after_ride();
     S.state = show_summary ? CC_RS_SUMMARY : CC_RS_READY;
@@ -553,6 +585,8 @@ static void power_off(uint32_t now_ms)
     if (S.state == CC_RS_RECORDING || S.state == CC_RS_PAUSED || S.state == CC_RS_PAUSE_MENU ||
         S.state == CC_RS_CONFIRM_DISCARD)
         do_finish(now_ms, 0);
+    else if (S.unsaved)
+        save_ride();
     /* A finish that failed (a storage error) leaves the ride's .part open in the writer. The power is
        about to go, and the vendor closes its files before it sends SendPowerOffCmd (RE-FINDINGS-2 2.4),
        so close it here: the .part stays and is recovered at the next boot, as after any failed finish.
@@ -806,13 +840,15 @@ static void second(uint32_t now_ms)
     int bin_ok = cc_chan_last(&S.sens.power, &bin);
 
     /* GNSS: one entry per second */
-    int fix_ok = S.fix_fresh && S.fix.valid;
+    /* By age, not "one since the last boundary": 1 Hz fixes that arrive close to the boundary fall two
+       in one second and none in the next, and each empty second lost its distance and position. */
+    int64_t fix_age = cc_ms_since(now_ms, S.fix_ms);
+    int fix_ok = S.fix_have && S.fix.valid && fix_age <= CC_FIX_FRESH_MS && fix_age >= -CC_FIX_FRESH_MS;
     /* Indoors on a trainer (QUESTIONS Q57): with no fix, the trainer's speed is the ride's speed. */
-    int trn_spd = !fix_ok && S.trn_spd_have && S.trn.linked && now_ms - S.trn_spd_ms <= CC_TRAINER_STALE_MS;
+    int trn_spd = !fix_ok && S.trn_spd_have && S.trn.linked && cc_ms_since(now_ms, S.trn_spd_ms) <= CC_TRAINER_STALE_MS;
     S.spd_head = (S.spd_head + 1) % 3;
     S.spd_ok[S.spd_head] = (uint8_t)(fix_ok || trn_spd);
     S.spd[S.spd_head] = fix_ok ? (uint32_t)lroundf(S.fix.speed_mps * 1000.0f) : trn_spd ? S.trn_spd_mms : 0;
-    S.fix_fresh = 0;
     uint32_t spd = 0;
     int spd_ok = speed3(&spd);
     if (fix_ok || trn_spd) {
@@ -962,6 +998,8 @@ static void second(uint32_t now_ms)
     }
     if (recording || paused)
         storage_check(now_ms);
+    else if (S.unsaved && (now_ms / 1000u) % 10u == 0)
+        save_ride();
 
     /* Auto-pause (spec 10.3): suspended without a usable fix */
     if (S.set.autopause && fix_ok && spd_ok) {

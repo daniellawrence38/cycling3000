@@ -30,6 +30,7 @@
 #define CC_BELL_TONE           0x10
 
 /* Sensors (brief 5.1, spec 10.7) */
+#define CC_FIX_FRESH_MS        1500 /* a fix this recent is the current second's: 1 Hz fixes jitter around it */
 #define CC_POWER_STALE_MS      2000 /* an empty second reuses the previous bin if the last sample is this recent */
 #define CC_POWER_LOST_MS       3000
 #define CC_HR_LOST_MS          5000
