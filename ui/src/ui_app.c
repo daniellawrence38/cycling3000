@@ -673,6 +673,15 @@ static int is_scrollable_list(ui_screen_id_t s)
     return s == SCR_MENU || s == SCR_SETTINGS || s == SCR_WORKOUTS || s == SCR_ROUTES || s == SCR_HISTORY;
 }
 
+/* The footer of every Confirm reads KEEP, but the right button activates the focused button, which
+   may be the destructive one: a tap on KEEP takes the safe action itself. Returns 1 if it did. */
+static int foot_keep(void)
+{
+    if (cc_view()->state == CC_RS_CONFIRM_DISCARD) { cc_cmd_confirm_select(U.now, CC_CF_KEEP); return 1; }
+    if (cc_view()->state == CC_RS_READY && ui_app_top() == SCR_CONFIRM) U.m.focus = 0;
+    return 0;
+}
+
 static void foot_press(cc_btn_t b)
 {
     U.tap_pending = 0;
@@ -681,6 +690,7 @@ static void foot_press(cc_btn_t b)
     U.last_input_ms = U.now;
     U.dirty = 1;
     if (U.blank) { U.blank = 0; return; }
+    if (b == CC_BTN_R && foot_keep()) return;
     /* A tap on the footer's SAVE / DONE saves, whichever stepper was touched last. The right button
        still activates the focused stepper (the focus model); without this a tap on SAVE after a tap
        on -5 stepped -5 again instead of saving (QUESTIONS Q47). */
@@ -716,7 +726,11 @@ static void on_click(lv_event_t *e)
     if (U.blank) { U.blank = 0; return; }
     const cc_view_t *v = cc_view();
     if (v->state == CC_RS_PAUSE_MENU) { cc_cmd_pause_menu_select(U.now, idx); return; }
-    if (v->state == CC_RS_CONFIRM_DISCARD) { cc_cmd_confirm_select(U.now, idx == 0 ? CC_CF_KEEP : CC_CF_DISCARD); return; }
+    if (v->state == CC_RS_CONFIRM_DISCARD) {
+        /* focus order: header back, KEEP RIDE, DISCARD RIDE; only the last one discards */
+        cc_cmd_confirm_select(U.now, idx == 2 ? CC_CF_DISCARD : CC_CF_KEEP);
+        return;
+    }
     if (v->state == CC_RS_PAUSED) {
         if (idx == 0) { cc_on_button(U.now, CC_BTN_L, 1); cc_on_button(U.now, CC_BTN_L, 0); }
         else { cc_on_button(U.now, CC_BTN_R, 1); cc_on_button(U.now, CC_BTN_R, 0); }
