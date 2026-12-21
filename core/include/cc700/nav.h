@@ -58,6 +58,14 @@ typedef enum {
 
 cc_cr1_err_t cc_cr1_decode(const uint8_t *obj, size_t len, cc_route_t *out);
 
+/* The name and point coding that CR1 shares with the segment object CG1 (segment.h). cc_points_decode
+ * reads the first point and npts - 1 zigzag varint deltas at *off, checks each and hands it to emit;
+ * the result is a CC_CR1_* code. cc_points_encode returns the bytes written, 0 if they do not fit. */
+int cc_printable_ascii(const uint8_t *s, size_t n);
+cc_cr1_err_t cc_points_decode(const uint8_t *b, size_t len, size_t *off, int npts,
+                              void (*emit)(void *ctx, int i, int32_t lat_e7, int32_t lon_e7), void *ctx);
+size_t cc_points_encode(const int32_t *lat, const int32_t *lon, int npts, uint8_t *out, size_t cap);
+
 /* Local projection (equirectangular about the route's midpoint latitude). */
 void cc_route_project(const cc_route_t *r, int32_t lat_e7, int32_t lon_e7, float *x, float *y);
 /* Profile elevation at a distance, metres (linear between samples). Returns 0 if no profile. */
