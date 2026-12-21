@@ -142,9 +142,21 @@ static void press(cc_btn_t b, uint32_t ms)
 
 static uint32_t last_saved_seq;
 
+/* The segment banners, so that an end-to-end run with the phone app can see them */
+static void log_segment(const cc_view_t *v)
+{
+    static int last = CC_AL_NONE;
+    int id = v->banner.id;
+    if (id != last && (id == CC_AL_SEGSTART || id == CC_AL_SEGDONE))
+        LOG("%s: %s | %s | %s", id == CC_AL_SEGSTART ? "segment start" : "segment done", v->banner.title,
+            v->banner.sub, v->banner.right);
+    last = id;
+}
+
 static void after_tick(void)
 {
     const cc_view_t *v = cc_view();
+    log_segment(v);
     cc_link_tick(&link_srv, now_ms);
     if (client >= 0) {
         cc_link_poll_events(&link_srv);

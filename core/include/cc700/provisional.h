@@ -80,6 +80,11 @@
 #define CC_OFFROUTE_MIN_KMH    3
 #define CC_CLIMB_AHEAD_M       500
 
+/* Headwind (Q62): slower than this the course means nothing; above it the course is averaged with this
+ * weight for each new second */
+#define CC_WIND_MIN_MPS        1.5f
+#define CC_WIND_COURSE_ALPHA   0.4f
+
 /* Retention (spec 10.4) */
 #define CC_RIDES_KEEP          100
 #define CC_RIDES_HARD_MAX      240

@@ -7,7 +7,7 @@
  *   rides/<id>.fit        finished ride
  *   rides/<id>.meta       summary (written to .meta.tmp, renamed to the new name)
  *   rides/<id>.up         empty marker: uploaded (created and removed, never rewritten)
- *   objects/<idhex>.cw1 | .cr1 | .tmp
+ *   objects/<idhex>.cw1 | .cr1 | .cg1 | .tmp
  *   config/settings.a|b, config/sensors.a|b
  * Nothing is renamed onto an existing name and nothing outside the root is touched. */
 #ifndef CC700_STORE_H
@@ -60,8 +60,8 @@ int cc_ride_delete(hal_fs_t *fs, uint32_t ride_id);
 /* Spec 10.4: above 100 rides delete the oldest uploaded; never an un-uploaded one unless above 240. */
 int cc_rides_retention(hal_fs_t *fs);
 
-/* Objects (workouts and routes) */
-void cc_object_path(char *out, int cap, const uint8_t id[8], int kind); /* kind 1 workout, 2 route, 0 tmp */
+/* Objects (workouts, routes and segments) */
+void cc_object_path(char *out, int cap, const uint8_t id[8], int kind); /* kind 1 workout, 2 route, 3 segment, 0 tmp */
 
 #ifdef __cplusplus
 }

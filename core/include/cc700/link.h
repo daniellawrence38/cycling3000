@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cc700/wind.h"
 #include "hal_fs.h"
 
 #ifdef __cplusplus
@@ -20,9 +21,15 @@ extern "C" {
 #define CC_LINK_PROTO 1
 #define CC_WO_OBJ_MAX 4096
 #define CC_RT_OBJ_MAX 131072
+#define CC_SG_OBJ_MAX 4096
+
+/* CAPS_GET bits (docs/PROTOCOL-EXT.md 1) */
+#define CC_CAP_SEGMENTS 1u
+#define CC_CAP_WIND 2u
 
 enum {
     CC_OP_HELLO = 0x01, CC_OP_FTP_GET = 0x02, CC_OP_FTP_SET = 0x03, CC_OP_TIME_SET = 0x04,
+    CC_OP_CAPS_GET = 0x05, CC_OP_WIND_SET = 0x06,
     CC_OP_OBJ_LIST = 0x10, CC_OP_OBJ_PUT_BEGIN = 0x11, CC_OP_OBJ_PUT_DATA = 0x12, CC_OP_OBJ_PUT_END = 0x13,
     CC_OP_OBJ_DELETE = 0x14,
     CC_OP_RIDE_LIST = 0x20, CC_OP_RIDE_OPEN = 0x21, CC_OP_RIDE_READ = 0x22, CC_OP_RIDE_MARK = 0x23,
@@ -64,6 +71,9 @@ typedef struct {
     int (*set_ftp)(void *ctx, uint16_t ftp);       /* 0 on success */
     void (*set_time)(void *ctx, uint32_t unix_s, int16_t tz_min);
     void (*object_deleted)(void *ctx, int kind, const uint8_t id[8]); /* unload if loaded */
+    /* A validated forecast, n = 0 to clear it (QUESTIONS Q62). May be NULL. */
+    void (*set_wind)(void *ctx, uint32_t t0, uint16_t step_min, int n, const cc_wind_entry_t *e);
+    void (*object_stored)(void *ctx, int kind, const uint8_t id[8]); /* committed; may be NULL */
     void *ctx;
 } cc_link_host_t;
 

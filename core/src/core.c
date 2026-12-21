@@ -4,7 +4,10 @@
 #include "cc700/calib.h"
 #include "cc700/bell.h"
 #include "cc700/trainer_ctl.h"
+#include "cc700/segment.h"
+#include "cc700/wind.h"
 
+#include <ctype.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -47,6 +50,10 @@ typedef struct {
     int nextstep_active;
     int rt_loaded;
     cc_nav_t nav;
+    /* forecast wind (QUESTIONS Q62) and the course it is compared with, a smoothed unit vector */
+    cc_wind_t wind;
+    float course_e, course_n;
+    int course_ok;
     /* ride */
     cc_ride_state_t state;
     int pause_auto;
@@ -231,6 +238,102 @@ static int load_route(const uint8_t id[8])
     return 0;
 }
 
+/* ------------------------------------------------------------------ the rider's climbs and segments (Q61) */
+static cc_seglib_t *g_segs; /* about 190 KB: PSRAM on the unit, allocated once like the route above */
+
+static void load_segment(const uint8_t id[8])
+{
+    if (!g_segs && (g_segs = calloc(1, sizeof *g_segs)) == NULL)
+        return;
+    int32_t n = read_object(id, 3);
+    if (n > 0)
+        cc_seglib_add(g_segs, g_objbuf, (size_t)n);
+}
+
+static int segment_cb(void *ctx, const hal_dirent_t *e)
+{
+    (void)ctx;
+    uint8_t id[8];
+    if (strlen(e->name) != 20 || strcmp(e->name + 16, ".cg1") != 0)
+        return 0;
+    for (int i = 0; i < 8; i++) {
+        unsigned v;
+        if (sscanf(e->name + 2 * i, "%2x", &v) != 1)
+            return 0;
+        id[i] = (uint8_t)v;
+    }
+    load_segment(id);
+    return 0;
+}
+
+static void seg_banner(const cc_seg_event_t *ev, uint32_t now_ms)
+{
+    const cc_segment_t *s = &g_segs->slot[ev->slot].s;
+    int mi = S.set.units == CC_UNITS_MI;
+    cc_banner_t b;
+    memset(&b, 0, sizeof b);
+    b.accent_rgb = 0xF2F5F8;
+    b.style = CC_AL_STYLE_PANEL;
+    char name[CC_SG_MAX_NAME + 1];
+    for (int i = 0; i <= CC_SG_MAX_NAME; i++)
+        name[i] = (char)toupper((unsigned char)s->name[i]);
+    if (ev->type == CC_SEG_EV_START) {
+        b.id = CC_AL_SEGSTART;
+        b.duration_ms = 6000;
+        snprintf(b.title, sizeof b.title, "%.31s", name);
+        char d[16];
+        cc_fmt_km1(d, sizeof d, mi ? (uint32_t)cc_div_half_up((int64_t)s->length_m * 1000, 1609) : s->length_m);
+        if (s->kind == CC_SG_CLIMB)
+            snprintf(b.sub, sizeof b.sub, "%s %s \xC2\xB7 %u m \xC2\xB7 %s%d.%d %%", d, mi ? "mi" : "km", s->ascent_m,
+                     s->avg_x10 < 0 ? "-" : "", abs(s->avg_x10) / 10, abs(s->avg_x10) % 10);
+        else
+            snprintf(b.sub, sizeof b.sub, "%s %s", d, mi ? "mi" : "km");
+        if (s->has & CC_SG_HAS_BEST)
+            cc_fmt_mmss(b.right, sizeof b.right, (s->best[s->npts - 1] + 5u) / 10u);
+    } else {
+        b.id = CC_AL_SEGDONE;
+        b.duration_ms = 8000;
+        cc_fmt_mmss(b.title, sizeof b.title, (ev->duration_ms + 500u) / 1000u);
+        int32_t d = (int32_t)cc_floordiv((int64_t)ev->delta_ms + 500, 1000);
+        uint32_t a = (uint32_t)(d < 0 ? -d : d);
+        char t[16];
+        if (a < 60)
+            snprintf(t, sizeof t, "%" PRIu32 " s", a);
+        else
+            cc_fmt_mmss(t, sizeof t, a);
+        char line[80]; /* the name may be cut; the UI ends it with an ellipsis */
+        if (!ev->had_best)
+            snprintf(line, sizeof line, "First time \xC2\xB7 %s", name);
+        else if (d == 0)
+            snprintf(line, sizeof line, "Same time \xC2\xB7 %s", name);
+        else
+            snprintf(line, sizeof line, "%s %s \xC2\xB7 %s", t, d < 0 ? "faster" : "slower", name);
+        memcpy(b.sub, line, sizeof b.sub - 1);
+        if (ev->had_best && d < 0)
+            b.style = CC_AL_STYLE_GREEN;
+    }
+    cc_alerts_raise(&S.al, &b, now_ms);
+    /* BEEP: alert_beeps(CC_BEEPS_INFO) */
+}
+
+/* One fix, or one second without one, for the matcher. Efforts start only while recording; one already
+   going is timed through pauses. */
+static void segments_step(uint32_t now_ms, int fix_ok)
+{
+    if (!g_segs)
+        return;
+    cc_seg_event_t ev[4];
+    int n = cc_seglib_step(g_segs, now_ms, fix_ok, S.fix.lat_e7, S.fix.lon_e7, S.state == CC_RS_RECORDING, ev, 4);
+    for (int i = 0; i < n; i++)
+        seg_banner(&ev[i], now_ms);
+}
+
+static void segments_reset(void)
+{
+    if (g_segs)
+        cc_seglib_reset(g_segs);
+}
+
 /* ------------------------------------------------------------------ init */
 int cc_init(hal_fs_t *fs, uint32_t now_ms)
 {
@@ -251,6 +354,9 @@ int cc_init(hal_fs_t *fs, uint32_t now_ms)
         memset(S.set.workout_id, 0, 8);
     if (!id_zero(S.set.route_id) && load_route(S.set.route_id) != 0)
         memset(S.set.route_id, 0, 8);
+    if (g_segs)
+        cc_seglib_init(g_segs);
+    fs->list(fs, "objects", segment_cb, NULL);
     S.state = CC_RS_READY;
     S.last_sec = now_ms / 1000u;
     cc_tick(now_ms);
@@ -407,6 +513,9 @@ void cc_on_gnss(uint32_t now_ms, const hal_gnss_fix_t *fix)
         S.utc_known = 1;
         time_learned(now_ms);
     }
+    /* The matcher takes each fix with its arrival time: a finish is timed between two of them */
+    if (fix->valid)
+        segments_step(now_ms, 1);
 }
 
 void cc_on_baro(uint32_t now_ms, int32_t pa)
@@ -506,6 +615,7 @@ int cc_cmd_start(uint32_t now_ms)
         S.storage_since_ms = now_ms;
     }
     cc_alt_ride_start(&S.alt);
+    segments_reset();
     if (S.wo_loaded) {
         cc_wo_engine_load(&S.eng, &S.wo, S.set.ftp);
         int32_t v;
@@ -558,6 +668,7 @@ static void after_ride(void)
         cc_wo_engine_load(&S.eng, &S.wo, S.set.ftp);
     if (S.rt_loaded)
         cc_nav_load(&S.nav, g_route);
+    segments_reset();
     cc_alerts_init(&S.al);
 }
 
@@ -913,6 +1024,19 @@ static void second(uint32_t now_ms)
     }
 
     cc_alt_second(&S.alt, recording, S.dist_cm, spd_ok ? spd : 0, fix_ok, S.fix.alt_m);
+    if (!fix_ok)
+        segments_step(now_ms, 0);
+    /* The course for the wind arrow, averaged over a few seconds as unit vectors so that it neither
+       jitters nor swings the long way round through north */
+    if (fix_ok && S.fix.speed_mps > CC_WIND_MIN_MPS) {
+        float c = S.fix.course_deg * (3.14159265f / 180.0f);
+        float k = S.course_ok ? CC_WIND_COURSE_ALPHA : 1.0f;
+        S.course_e += k * (sinf(c) - S.course_e);
+        S.course_n += k * (cosf(c) - S.course_n);
+        S.course_ok = 1;
+    } else {
+        S.course_ok = 0;
+    }
 
     if (recording && S.wo_loaded) {
         unsigned ev = cc_wo_engine_second(&S.eng, S.timer_s, pw3_ok, pw3);
@@ -1084,6 +1208,49 @@ static void trainer_view(uint32_t now_ms, cc_view_t *v)
     v->trainer.rejected = c->t.rejected;
 }
 
+static void seg_view(uint32_t now_ms, cc_view_t *v)
+{
+    memset(&v->seg, 0, sizeof v->seg);
+    if (!g_segs)
+        return;
+    v->seg.count = g_segs->count;
+    cc_seg_status_t st;
+    if (!cc_seglib_status(g_segs, now_ms, &st))
+        return;
+    const cc_segment_t *s = &g_segs->slot[st.slot].s;
+    v->seg.active = 1;
+    v->seg.kind = s->kind;
+    memcpy(v->seg.name, s->name, sizeof v->seg.name);
+    v->seg.length_m = s->length_m;
+    v->seg.pos_m = st.pos_m;
+    v->seg.dist_left_m = st.dist_left_m;
+    v->seg.ele_ok = (s->has & CC_SG_HAS_ELE) != 0;
+    v->seg.ascent_m = s->ascent_m;
+    v->seg.ascent_left_m = st.ascent_left_m;
+    v->seg.elapsed_s = st.elapsed_s;
+    v->seg.best_ok = (s->has & CC_SG_HAS_BEST) != 0;
+    v->seg.best_s = v->seg.best_ok ? (s->best[s->npts - 1] + 5u) / 10u : 0;
+    v->seg.gap_ok = st.gap_ok;
+    v->seg.gap_s = st.gap_s;
+    v->seg.prof_n = cc_segment_profile(s, v->seg.prof, (int)(sizeof v->seg.prof / sizeof v->seg.prof[0]));
+    v->seg.prof_pos = st.frac;
+}
+
+static void wind_view(cc_view_t *v)
+{
+    memset(&v->wind, 0, sizeof v->wind);
+    if (!S.utc_known ||
+        !cc_wind_at(&S.wind, v->utc, &v->wind.from_deg, &v->wind.speed_x10, &v->wind.gust_x10))
+        return;
+    v->wind.ok = 1;
+    if (!S.course_ok)
+        return;
+    float course = atan2f(S.course_e, S.course_n) * (180.0f / 3.14159265f);
+    v->wind.rel_ok = 1;
+    v->wind.head_x10 = cc_wind_head_x10(v->wind.speed_x10, v->wind.from_deg, course);
+    v->wind.rel_deg = (((int)lroundf((float)v->wind.from_deg - course) % 360) + 360) % 360;
+}
+
 static void fill_view(uint32_t now_ms)
 {
     cc_view_t *v = &S.v;
@@ -1180,6 +1347,8 @@ static void fill_view(uint32_t now_ms)
     v->saved_ride_id = S.summary.ride_id;
     v->bell_seq = S.bell_seq;
     trainer_view(now_ms, v);
+    seg_view(now_ms, v);
+    wind_view(v);
     v->hr_hist = S.hrh;
     memcpy(v->m_hist, S.mh, sizeof v->m_hist);
 }
@@ -1221,9 +1390,22 @@ static void lh_time(void *c, uint32_t u, int16_t tz)
     cc_set_utc(hal_now_ms_hint, u);
     cc_set_tz(tz);
 }
+static void lh_wind(void *c, uint32_t t0, uint16_t step_min, int n, const cc_wind_entry_t *e)
+{
+    (void)c;
+    cc_wind_set(&S.wind, t0, step_min, n, e);
+}
+static void lh_stored(void *c, int kind, const uint8_t id[8])
+{
+    (void)c;
+    if (kind == 3)
+        load_segment(id); /* the link refuses a PUT during a ride */
+}
 static void lh_deleted(void *c, int kind, const uint8_t id[8])
 {
     (void)c;
+    if (kind == 3 && g_segs)
+        cc_seglib_remove(g_segs, id);
     if (kind == 1 && S.wo_loaded && memcmp(S.set.workout_id, id, 8) == 0)
         cc_cmd_unload_workout();
     if (kind == 2 && S.rt_loaded && memcmp(S.set.route_id, id, 8) == 0)
@@ -1238,5 +1420,7 @@ void cc_link_host_bind(cc_link_host_t *h)
     h->set_ftp = lh_set_ftp;
     h->set_time = lh_time;
     h->object_deleted = lh_deleted;
+    h->set_wind = lh_wind;
+    h->object_stored = lh_stored;
     h->ctx = NULL;
 }
