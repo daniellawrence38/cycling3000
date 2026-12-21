@@ -18,7 +18,7 @@ void cc_ride_path(char *out, int cap, uint32_t ride_id, const char *ext)
 void cc_object_path(char *out, int cap, const uint8_t id[8], int kind)
 {
     snprintf(out, (size_t)cap, "objects/%02x%02x%02x%02x%02x%02x%02x%02x.%s", id[0], id[1], id[2], id[3], id[4], id[5],
-             id[6], id[7], kind == 1 ? "cw1" : kind == 2 ? "cr1" : "tmp");
+             id[6], id[7], kind == 1 ? "cw1" : kind == 2 ? "cr1" : kind == 3 ? "cg1" : "tmp");
 }
 
 /* ------------------------------------------------------------------ meta */
@@ -37,7 +37,8 @@ static void meta_encode(const cc_ride_meta_t *m, uint8_t *b)
     cc_put_u32(b + 28, s->distance_m);
     cc_put_u16(b + 32, s->avg_power);
     cc_put_u16(b + 34, s->max_power);
-    b[36] = (uint8_t)((s->has_power ? 1 : 0) | (s->has_hr ? 2 : 0) | (s->has_cad ? 4 : 0) | (s->has_ascent ? 8 : 0));
+    b[36] = (uint8_t)((s->has_power ? 1 : 0) | (s->has_hr ? 2 : 0) | (s->has_cad ? 4 : 0) | (s->has_ascent ? 8 : 0) |
+                      (s->has_np ? 16 : 0) | (m->has_score ? 32 : 0));
     b[37] = s->avg_hr;
     b[38] = s->max_hr;
     b[39] = s->avg_cad;
@@ -45,6 +46,10 @@ static void meta_encode(const cc_ride_meta_t *m, uint8_t *b)
     cc_put_u32(b + 42, s->avg_speed_mms);
     cc_put_u32(b + 46, s->records);
     cc_put_u16(b + 50, s->laps);
+    cc_put_u16(b + 52, s->np); /* ride load and score (Q58); bytes 52..59 were zero before */
+    cc_put_u16(b + 54, s->work_kj);
+    cc_put_u16(b + 56, m->ftp);
+    b[58] = m->score;
     cc_put_u32(b + 60, cc_crc32(b, 60));
 }
 
@@ -77,6 +82,13 @@ static int meta_decode(const uint8_t *b, uint32_t len, cc_ride_meta_t *m)
     s->avg_speed_mms = cc_get_u32(b + 42);
     s->records = cc_get_u32(b + 46);
     s->laps = cc_get_u16(b + 50);
+    /* An older .meta has zeros here and in bits 4 and 5 of byte 36: all read as not known. */
+    s->has_np = (b[36] >> 4) & 1;
+    s->np = cc_get_u16(b + 52);
+    s->work_kj = cc_get_u16(b + 54);
+    m->ftp = cc_get_u16(b + 56);
+    m->has_score = (b[36] >> 5) & 1;
+    m->score = b[58];
     return 1;
 }
 
@@ -274,8 +286,25 @@ static uint32_t free_id(hal_fs_t *fs, uint32_t id)
     return id;
 }
 
+static int same_file(hal_fs_t *fs, const char *path, uint32_t size, uint32_t crc)
+{
+    hal_file_t f = fs->open(fs, path, HAL_FS_READ);
+    if (f < 0)
+        return 0;
+    uint32_t c = 0;
+    uint8_t b[512];
+    int32_t n = 0;
+    if (fs->size(fs, f) == (int32_t)size)
+        while ((n = fs->read(fs, f, b, sizeof b)) > 0)
+            c = cc_crc32_update(c, b, (size_t)n);
+    else
+        n = -1;
+    fs->close(fs, f);
+    return n == 0 && c == crc;
+}
+
 static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flags, const cc_fit_summary_t *s,
-                    uint32_t crc, uint32_t size, cc_ride_meta_t *out)
+                    uint32_t crc, uint32_t size, uint16_t ftp, int score, cc_ride_meta_t *out)
 {
     cc_ride_meta_t m;
     memset(&m, 0, sizeof m);
@@ -284,6 +313,9 @@ static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flag
     m.size = size;
     m.crc32 = crc;
     m.sum = *s;
+    m.ftp = ftp;
+    m.has_score = score >= 0;
+    m.score = score >= 0 ? (uint8_t)score : 0;
     if (cc_ride_meta_write(fs, &m) != 0)
         return -1;
     char p[64];
@@ -296,20 +328,21 @@ static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flag
 }
 
 int cc_ride_finish(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id, uint32_t end_ts, int32_t ascent_m, int have_offset,
-                   int32_t offset, cc_ride_meta_t *meta_out)
+                   int32_t offset, uint16_t ftp, int score, cc_ride_meta_t *meta_out)
 {
     if (cc_fit_close_messages(w, end_ts, ascent_m) != 0)
         return -1;
     /* A ride started without UTC is renamed to its corrected start time once the offset is known */
     int correct = have_offset && (offset != 0 || ride_id < CC_FIT_PROVISIONAL_BASE);
-    uint32_t new_id = correct ? free_id(fs, w->session.start_ts + (uint32_t)offset) : ride_id;
+    uint32_t new_id = correct ? free_id(fs, cc_fit_real_ts(w->session.start_ts, offset)) : ride_id;
     char fin[64];
     cc_ride_path(fin, sizeof fin, new_id, ".fit");
     cc_fit_summary_t s;
     uint32_t crc, size;
     if (cc_fit_finalise(w, correct ? offset : 0, fin, &s, &crc, &size) != 0)
         return -1;
-    return complete(fs, ride_id, new_id, have_offset ? 0 : CC_RIDE_TIME_UNKNOWN, &s, crc, size, meta_out);
+    return complete(fs, ride_id, new_id, have_offset ? 0 : CC_RIDE_TIME_UNKNOWN, &s, crc, size, ftp, score,
+                    meta_out);
 }
 
 int cc_ride_discard(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id)
@@ -335,7 +368,7 @@ static int names_cb(void *ctx, const hal_dirent_t *e)
     return 0;
 }
 
-int cc_store_boot(hal_fs_t *fs)
+int cc_store_boot(hal_fs_t *fs, uint16_t ftp)
 {
     static names_t l;
     char p[96];
@@ -358,7 +391,16 @@ int cc_store_boot(hal_fs_t *fs)
 
     int recovered = 0;
     static uint32_t ids[64];
-    int n = list_suffix(fs, ".fit.part", ids, 64);
+    /* A work file with no .part: earlier firmware deleted the .part before it renamed the work file, so a
+       power cut in between left the ride here. It holds every message, so it recovers like a .part. */
+    int n = list_suffix(fs, ".fit.rec", ids, 64);
+    for (int i = 0; i < n; i++) {
+        char part[64], work[64];
+        cc_ride_path(part, sizeof part, ids[i], ".fit.part");
+        cc_ride_path(work, sizeof work, ids[i], ".fit.rec");
+        fs->rename(fs, work, part); /* fails if the .part is there: then the work file is rebuilt from it */
+    }
+    n = list_suffix(fs, ".fit.part", ids, 64);
     for (int i = 0; i < n; i++) {
         int32_t off = 0;
         int have = read_offset(fs, ids[i], &off);
@@ -371,21 +413,39 @@ int cc_store_boot(hal_fs_t *fs)
          * never given real time. */
         int time_unknown = !have && ids[i] < CC_FIT_PROVISIONAL_BASE;
         int rc = cc_fit_recover(fs, part, work, NULL, have ? off : 0, &s, &crc, &size);
-        uint32_t new_id = ids[i];
-        if (rc == 0 && have) {
-            new_id = free_id(fs, s.start_ts);
-        }
+        uint32_t new_id = have ? s.start_ts : ids[i];
         if (rc == 0) {
+            /* The same .part always recovers to the same bytes, so if they are already there the power
+               went after the rename below and before the .part was deleted. */
             cc_ride_path(fin, sizeof fin, new_id, ".fit");
-            if (fs->rename(fs, work, fin) != 0)
-                continue;
+            if (same_file(fs, fin, size, crc)) {
+                fs->remove(fs, work);
+            } else {
+                new_id = free_id(fs, new_id);
+                cc_ride_path(fin, sizeof fin, new_id, ".fit");
+                if (fs->rename(fs, work, fin) != 0)
+                    continue;
+            }
+            fs->remove(fs, part);
             complete(fs, ids[i], new_id, (uint8_t)(CC_RIDE_RECOVERED | (time_unknown ? CC_RIDE_TIME_UNKNOWN : 0)), &s,
-                     crc, size, NULL);
+                     crc, size, ftp, -1, NULL);
             recovered++;
         } else if (rc == 1) {
             cc_ride_path(p, sizeof p, ids[i], ".time");
             fs->remove(fs, p);
         }
+    }
+
+    /* A .time whose ride is saved: the power went before it was deleted. A later ride given the same
+       counter ID would take its offset. */
+    static uint32_t parts[64];
+    int np = list_suffix(fs, ".fit.part", parts, 64);
+    n = list_suffix(fs, ".time", ids, 64);
+    for (int i = 0; i < n; i++) {
+        if (np == 64 || bsearch(&ids[i], parts, (size_t)np, sizeof parts[0], cmp_u32))
+            continue; /* its ride is still to be recovered */
+        cc_ride_path(p, sizeof p, ids[i], ".time");
+        fs->remove(fs, p);
     }
 
     /* A .fit without .meta: power cut between the rename and the meta write */
@@ -409,6 +469,7 @@ int cc_store_boot(hal_fs_t *fs)
             memset(&tmp, 0, sizeof tmp);
             tmp.session = wk.session;
             tmp.laps = (uint16_t)wk.laps;
+            tmp.load = wk.load;
             cc_fit_summary_t s;
             cc_fit_summary(&tmp, &s);
             memset(&m, 0, sizeof m);
@@ -417,6 +478,7 @@ int cc_store_boot(hal_fs_t *fs)
             m.crc32 = cc_crc32(buf, (uint32_t)len);
             m.flags = fits[i] < CC_FIT_PROVISIONAL_BASE ? CC_RIDE_TIME_UNKNOWN : 0;
             m.sum = s;
+            m.ftp = ftp;
             cc_ride_meta_write(fs, &m);
         }
         free(buf);

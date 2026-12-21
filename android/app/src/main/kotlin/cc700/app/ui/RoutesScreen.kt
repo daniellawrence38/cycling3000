@@ -1,6 +1,7 @@
 package cc700.app.ui
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -43,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,13 @@ fun RoutesScreen(m: AppModel, onOpenSettings: () -> Unit = {}) {
     var deleteOnUnit by remember { mutableStateOf<ObjInfo?>(null) }
     var deleteLocal by remember { mutableStateOf<LocalRoute?>(null) }
     var selectedRoute by remember { mutableStateOf<LocalRoute?>(null) }
+    var showSegments by rememberSaveable { mutableStateOf(false) }
+    val segments by m.segments.collectAsState()
+    if (showSegments) {
+        BackHandler { showSegments = false }
+        SegmentsScreen(m, onBack = { showSegments = false })
+        return
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { m.importGpx(it, it.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Route") }
@@ -83,6 +92,22 @@ fun RoutesScreen(m: AppModel, onOpenSettings: () -> Unit = {}) {
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         if (imp == null) {
+            item {
+                CcCard(onClick = { showSegments = true }) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Climbs and segments", style = MaterialTheme.typography.titleMedium, color = Tok.text)
+                            Text(
+                                text = if (segments.isEmpty()) "Found in your rides, with your best times"
+                                else "${segments.size} saved, with your best times",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Tok.muted,
+                            )
+                        }
+                        Icon(CcIcons.ChevronRight, contentDescription = null, tint = Tok.muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
             planSection(m, onOpenSettings)
         }
 

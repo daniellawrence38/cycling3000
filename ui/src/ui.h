@@ -86,6 +86,9 @@ typedef struct {
     float map_x[128], map_y[128]; int map_n, map_ridden; float course_deg;
     struct { uint32_t start_m, len_m; } detail_climbs[8]; int detail_n_climbs;
     ui_ride_item_t summary_ride; cc_fit_summary_t summary; int summary_uploaded; int summary_from_history;
+    int summary_page;            /* 0 the board, 1 ride load and workout score (QUESTIONS Q58) */
+    uint16_t summary_ftp;        /* FTP the ride was saved with, 0 not known */
+    int summary_has_score; uint8_t summary_score;
     /* sensors */
     int pm_paired, hr_paired;
     char pm_name[24], pm_id4[8], hr_id4[8];
@@ -161,6 +164,10 @@ lv_obj_t *ui_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const ch
 #define UI_RIDE_UNIT_COLOR  C_STATUS
 lv_obj_t *ui_ride_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, const char *s);
 
+/* Headwind (QUESTIONS Q62): the arrow points where the wind blows with travel up, in 45 degree steps. */
+uint32_t ui_wind_color(int32_t head_x10);
+void ui_wind_arrow(lv_obj_t *p, int x, int y, int size, int rel_deg, uint32_t color);
+int ui_wind_value(int32_t x10, int miles);
 void ui_status(lv_obj_t *root, const ui_model_t *m);
 void ui_header36(lv_obj_t *root, int y, const char *title, const char *right);
 /* 44 px header with a back button and optional kebab (both focusable). */

@@ -18,7 +18,8 @@ enum class RideState {
     /** Fetched and waiting to upload (also after a 429, a 5xx or no connection; WorkManager retries). */
     WAITING,
     UPLOADED,
-    /** Another 4xx: the server's message is kept; Retry puts it back to WAITING. */
+    /** Another 4xx, or a ride file that cannot be used: the message says why; Retry puts it back to
+     * WAITING. Also a ride that could not be fetched: it has no file, and the next sync tries again. */
     FAILED,
     /** 401: the key is wrong or revoked. A new key puts these back to WAITING. */
     NEEDS_KEY,

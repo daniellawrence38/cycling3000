@@ -20,6 +20,7 @@ typedef struct {
     int file;
     uint32_t pos;
     int flags;
+    int err;              /* a write failed: sticks until the file is opened again (FatFS fp->err) */
 } mhandle_t;
 
 typedef struct {
@@ -31,12 +32,25 @@ typedef struct {
     int64_t cut_budget;   /* -1 none */
     int dead;             /* after a power cut */
     int64_t fail_from;    /* 0 none */
+    int64_t fail_until;   /* the first write call that works again; 0 never */
+    int fail_sticky;
     int64_t write_calls;
+    int64_t rfail_from, rfail_until, read_calls;
+    int64_t cut_op, ops;  /* cut_op 0 none */
     int64_t written;
     int64_t free_override;
 } memfs_t;
 
 static memfs_t *M(hal_fs_t *fs) { return (memfs_t *)fs->ctx; }
+
+/* One change to the disk is about to happen. Returns 0 if the power goes first. */
+static int change(memfs_t *m)
+{
+    m->ops++;
+    if (m->cut_op && m->ops >= m->cut_op)
+        m->dead = 1;
+    return !m->dead;
+}
 
 static int find(memfs_t *m, const char *name)
 {
@@ -75,11 +89,15 @@ static hal_file_t fs_open(hal_fs_t *fs, const char *path, int flags)
     if (f < 0) {
         if (!(flags & HAL_FS_CREATE))
             return -2;
+        if (!change(m))
+            return -1;
         f = create(m, path);
         if (f < 0)
             return -3;
     }
-    if (flags & HAL_FS_TRUNC) {
+    if ((flags & HAL_FS_TRUNC) && m->files[f].len) {
+        if (!change(m))
+            return -1;
         m->files[f].len = 0;
         m->files[f].synced_len = 0;
     }
@@ -88,6 +106,7 @@ static hal_file_t fs_open(hal_fs_t *fs, const char *path, int flags)
             m->open[h].used = 1;
             m->open[h].file = f;
             m->open[h].flags = flags;
+            m->open[h].err = 0;
             m->open[h].pos = (flags & HAL_FS_APPEND) ? m->files[f].len : 0;
             return h;
         }
@@ -105,7 +124,10 @@ static int32_t fs_read(hal_fs_t *fs, hal_file_t h, void *buf, uint32_t len)
 {
     memfs_t *m = M(fs);
     mhandle_t *o = H(m, h);
-    if (!o || m->dead)
+    if (!o || m->dead || o->err)
+        return -1;
+    m->read_calls++;
+    if (m->rfail_from && m->read_calls >= m->rfail_from && m->read_calls < m->rfail_until)
         return -1;
     mfile_t *f = &m->files[o->file];
     if (o->pos >= f->len)
@@ -121,11 +143,13 @@ static int32_t fs_write(hal_fs_t *fs, hal_file_t h, const void *buf, uint32_t le
 {
     memfs_t *m = M(fs);
     mhandle_t *o = H(m, h);
-    if (!o || m->dead || !(o->flags & HAL_FS_WRITE))
+    if (!o || m->dead || o->err || !(o->flags & HAL_FS_WRITE) || !change(m))
         return -1;
     m->write_calls++;
-    if (m->fail_from && m->write_calls >= m->fail_from)
+    if (m->fail_from && m->write_calls >= m->fail_from && (!m->fail_until || m->write_calls < m->fail_until)) {
+        o->err = m->fail_sticky;
         return -1;
+    }
     uint32_t take = len;
     int cut = 0;
     if (m->cut_budget >= 0 && (int64_t)len > m->cut_budget) {
@@ -160,7 +184,7 @@ static int fs_seek(hal_fs_t *fs, hal_file_t h, uint32_t pos)
 {
     memfs_t *m = M(fs);
     mhandle_t *o = H(m, h);
-    if (!o || m->dead)
+    if (!o || m->dead || o->err)
         return -1;
     o->pos = pos;
     return 0;
@@ -170,7 +194,7 @@ static int32_t fs_size(hal_fs_t *fs, hal_file_t h)
 {
     memfs_t *m = M(fs);
     mhandle_t *o = H(m, h);
-    if (!o || m->dead)
+    if (!o || m->dead || o->err)
         return -1;
     return (int32_t)m->files[o->file].len;
 }
@@ -179,7 +203,9 @@ static int fs_fsync(hal_fs_t *fs, hal_file_t h)
 {
     memfs_t *m = M(fs);
     mhandle_t *o = H(m, h);
-    if (!o || m->dead)
+    if (!o || m->dead || o->err)
+        return -1;
+    if (m->files[o->file].synced_len != m->files[o->file].len && !change(m))
         return -1;
     m->files[o->file].synced_len = m->files[o->file].len;
     return 0;
@@ -191,10 +217,18 @@ static int fs_close(hal_fs_t *fs, hal_file_t h)
     mhandle_t *o = H(m, h);
     if (!o)
         return -1;
-    if (!m->dead) /* f_close syncs */
-        m->files[o->file].synced_len = m->files[o->file].len;
+    mfile_t *f = &m->files[o->file];
     o->used = 0;
-    return m->dead ? -1 : 0;
+    if (m->dead)
+        return -1;
+    if (o->err) {
+        f->len = f->synced_len; /* the directory entry was never updated for the rest */
+        return -1;
+    }
+    if (f->synced_len != f->len && !change(m))
+        return -1;
+    f->synced_len = f->len; /* f_close syncs */
+    return 0;
 }
 
 static int fs_rename(hal_fs_t *fs, const char *from, const char *to)
@@ -207,6 +241,8 @@ static int fs_rename(hal_fs_t *fs, const char *from, const char *to)
         return -2;
     if (find(m, to) >= 0)
         return -3; /* FAT: never onto an existing name */
+    if (!change(m))
+        return -1;
     strncpy(m->files[f].name, to, sizeof m->files[f].name - 1);
     m->files[f].name[sizeof m->files[f].name - 1] = 0;
     return 0;
@@ -222,6 +258,8 @@ static int fs_remove(hal_fs_t *fs, const char *path)
         return -2;
     if (is_open(m, f))
         return -3;
+    if (!change(m))
+        return -1;
     free(m->files[f].data);
     memset(&m->files[f], 0, sizeof m->files[f]);
     return 0;
@@ -290,7 +328,9 @@ void memfs_reset(hal_fs_t *fs)
     m->ndirs = 0;
     m->cut_budget = -1;
     m->dead = 0;
-    m->fail_from = 0;
+    m->fail_from = m->fail_until = 0;
+    m->rfail_from = m->rfail_until = m->read_calls = 0;
+    m->cut_op = m->ops = 0;
     m->write_calls = 0;
     m->written = 0;
     m->free_override = -1;
@@ -307,7 +347,25 @@ void memfs_cut_after_bytes(hal_fs_t *fs, int64_t bytes) { M(fs)->cut_budget = by
 void memfs_fail_writes_from(hal_fs_t *fs, int64_t nth)
 {
     M(fs)->fail_from = nth ? M(fs)->write_calls + nth : 0;
+    M(fs)->fail_until = 0;
+    M(fs)->fail_sticky = 0;
 }
+
+void memfs_fail_writes(hal_fs_t *fs, int64_t nth, int64_t count)
+{
+    memfs_fail_writes_from(fs, nth);
+    M(fs)->fail_until = M(fs)->fail_from + count;
+    M(fs)->fail_sticky = 1;
+}
+
+void memfs_fail_reads(hal_fs_t *fs, int64_t nth, int64_t count)
+{
+    M(fs)->rfail_from = M(fs)->read_calls + nth;
+    M(fs)->rfail_until = M(fs)->rfail_from + count;
+}
+
+void memfs_cut_at_op(hal_fs_t *fs, int64_t nth) { M(fs)->cut_op = nth ? M(fs)->ops + nth : 0; }
+int64_t memfs_ops(hal_fs_t *fs) { return M(fs)->ops; }
 
 void memfs_power_cycle(hal_fs_t *fs)
 {
@@ -319,6 +377,8 @@ void memfs_power_cycle(hal_fs_t *fs)
     m->dead = 0;
     m->cut_budget = -1;
     m->fail_from = 0;
+    m->rfail_from = 0;
+    m->cut_op = 0;
 }
 
 int memfs_exists(hal_fs_t *fs, const char *path) { return find(M(fs), path) >= 0; }

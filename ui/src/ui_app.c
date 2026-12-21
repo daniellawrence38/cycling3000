@@ -37,6 +37,8 @@ typedef struct {
     int touch_dragged;
     int touch_ate;
     int tap_pending;
+    uint32_t btn_reps;   /* repeat steps made while the right button has been held */
+    uint32_t touch_reps; /* the same for the current (or last) touch */
     int16_t touch_x0, touch_y0, touch_last_y;
     int16_t tap_x, tap_y;
     int graph;            /* a metric graph is open over the ride pages (recording only): U.m.graph says which */
@@ -50,6 +52,9 @@ static ui_app_t U;
 
 /* Longest a touch may hold back the once-a-second redraw outside a ride (ui_app_step). */
 #define UI_TOUCH_REDRAW_HOLD_MS 1500u
+/* A held stepper repeats 5 times a second after half a second (spec board 12, QUESTIONS Q23). */
+#define UI_REPEAT_DELAY_MS 500u
+#define UI_REPEAT_EVERY_MS 200u
 static cc_route_t *rt_ui; /* allocated once on first use (208 KB: PSRAM on the unit) */
 static uint8_t *obj_buf;  /* allocated once on first use (131 KB: PSRAM on the unit) */
 static int rt_ui_ok;
@@ -116,7 +121,8 @@ static int obj_cb(void *ctx, const hal_dirent_t *e)
 {
     (void)ctx;
     size_t n = strlen(e->name);
-    if (n != 20 || !ui_big_mem()) return 0;
+    /* segments (.cg1) have no list on the unit: not worth reading */
+    if (n != 20 || !strcmp(e->name + 16, ".cg1") || !ui_big_mem()) return 0;
     char p[96];
     snprintf(p, sizeof p, "objects/%s", e->name);
     hal_file_t f = U.fs->open(U.fs, p, HAL_FS_READ);
@@ -167,6 +173,9 @@ void ui_app_refresh_lists(void)
     static uint32_t ids[300];
     int n = cc_rides_list(U.fs, ids, 300);
     U.m.rides_total = n;
+    U.m.rides_waiting = 0;
+    for (int i = 0; i < n; i++) /* every ride on the unit, not only the rows History keeps */
+        U.m.rides_waiting += !cc_ride_uploaded(U.fs, ids[i]);
     U.m.n_rides = 0;
     int tz = U.m.v.settings.tz_min * 60;
     for (int i = n - 1; i >= 0 && U.m.n_rides < UI_MAX_LIST; i--) {
@@ -318,6 +327,16 @@ static void summary_from_view(void)
     U.m.summary = v->summary.sum;
     U.m.summary_ride.start_local = v->summary.sum.start_ts + (uint32_t)(v->tz_min * 60);
     U.m.summary_uploaded = (v->summary.flags & CC_RIDE_UPLOADED) != 0;
+    U.m.summary_ftp = v->summary.ftp;
+    U.m.summary_has_score = v->summary.has_score;
+    U.m.summary_score = v->summary.score;
+}
+
+/* The summary's second page (QUESTIONS Q58): a tap on the grid or a short press of the power button. */
+static void summary_flip(void)
+{
+    U.m.summary_page = !U.m.summary_page;
+    U.dirty = 1;
 }
 
 /* ------------------------------------------------------------------ rendering */
@@ -398,7 +417,7 @@ static int list_len(ui_screen_id_t s)
     case SCR_WORKOUTS: return U.m.n_workouts;
     case SCR_ROUTES: return U.m.n_routes;
     case SCR_HISTORY: return U.m.n_rides;
-    case SCR_SETTINGS: return 6;
+    case SCR_SETTINGS: return 9;
     case SCR_SENSORS: return sensor_rows(&U.m, NULL, NULL, NULL);
     case SCR_ADD_SENSOR: return U.m.n_scan;
     case SCR_PROFILE: case SCR_MAX_HR: return 5;
@@ -493,6 +512,10 @@ static void activate(void)
                 m->summary_ride = m->rides[m->focus];
                 m->summary_uploaded = (mt.flags & CC_RIDE_UPLOADED) != 0;
                 m->summary_from_history = 1;
+                m->summary_ftp = mt.ftp;
+                m->summary_has_score = mt.has_score;
+                m->summary_score = mt.score;
+                m->summary_page = 0;
                 push(SCR_SUMMARY);
             }
         }
@@ -587,7 +610,14 @@ static void activate(void)
         case 3: s.autopause = !s.autopause; break;
         default: break;
         }
-        cc_cmd_settings(&s);
+        if (m->focus < 4) cc_cmd_settings(&s);
+        else if (m->focus < 7) { /* alerts and reminders, their own record (Q59, Q60) */
+            cc_alertcfg_t c = m->v.alert_cfg;
+            if (m->focus == 4) c.sounds = !c.sounds;
+            else if (m->focus == 5) c.drink_min = cc_drink_next(c.drink_min);
+            else c.eat_kj = cc_eat_next(c.eat_kj);
+            cc_cmd_alert_cfg(&c);
+        }
         break;
     }
     case SCR_CONFIRM:
@@ -655,10 +685,13 @@ static void gestures(void)
             continue;
         }
         if (g.hold) continue;
+        /* the release that ends a repeating hold is not one more press */
+        if (g.btn == CC_BTN_R && U.btn_reps) { U.btn_reps = 0; continue; }
         if (U.blank) { U.blank = 0; continue; }
         switch (g.btn) {
         case CC_BTN_PWR:
-            if (ui_app_top() == SCR_READY) U.blank = !U.blank; /* short press blanks or wakes when stopped */
+            if (v->state == CC_RS_SUMMARY || ui_app_top() == SCR_SUMMARY) summary_flip();
+            else if (ui_app_top() == SCR_READY) U.blank = !U.blank; /* short press blanks or wakes when stopped */
             else focus_next();
             break;
         case CC_BTN_L: back(); break;
@@ -668,9 +701,60 @@ static void gestures(void)
     }
 }
 
+/* ------------------------------------------------------------------ holding a stepper */
+/* The stepper (0..3) under a point of the FTP or max heart rate editor, or -1 */
+static int stepper_at(int x, int y)
+{
+    int col = (x - 4) / 58;
+    return y >= 170 && y < 234 && col >= 0 && col < 4 ? col : -1;
+}
+
+static int on_stepper_screen(void)
+{
+    ui_screen_id_t s = ui_app_top();
+    return !U.blank && cc_view()->state == CC_RS_READY && (s == SCR_PROFILE || s == SCR_MAX_HR);
+}
+
+static int repeat_due(uint32_t held_ms, uint32_t reps)
+{
+    return held_ms >= UI_REPEAT_DELAY_MS + reps * UI_REPEAT_EVERY_MS;
+}
+
+/* One repeat of stepper i. Below "off" a max heart rate step starts again from the middle of the
+   range, so a repeat stops there instead of going round. */
+static void repeat_step(int i, uint32_t reps)
+{
+    U.had_input = 1;
+    U.last_input_ms = U.now;
+    if (reps && ui_app_top() == SCR_MAX_HR && U.m.maxhr_edit == CC_MAXHR_OFF && i < 2) return;
+    U.m.focus = i;
+    activate();
+}
+
+static void hold_repeat(void)
+{
+    uint32_t held = cc_button_held_ms(U.now, CC_BTN_R);
+    if (!held) U.btn_reps = 0;
+    else if (on_stepper_screen() && U.m.focus < 4 && repeat_due(held, U.btn_reps))
+        repeat_step(U.m.focus, U.btn_reps++);
+    if (!U.touch_down || U.touch_dragged || !on_stepper_screen()) return;
+    int i = stepper_at(U.touch_x0, U.touch_y0);
+    if (i >= 0 && repeat_due(U.now - U.touch_since, U.touch_reps))
+        repeat_step(i, U.touch_reps++);
+}
+
 static int is_scrollable_list(ui_screen_id_t s)
 {
     return s == SCR_MENU || s == SCR_SETTINGS || s == SCR_WORKOUTS || s == SCR_ROUTES || s == SCR_HISTORY;
+}
+
+/* The footer of every Confirm reads KEEP, but the right button activates the focused button, which
+   may be the destructive one: a tap on KEEP takes the safe action itself. Returns 1 if it did. */
+static int foot_keep(void)
+{
+    if (cc_view()->state == CC_RS_CONFIRM_DISCARD) { cc_cmd_confirm_select(U.now, CC_CF_KEEP); return 1; }
+    if (cc_view()->state == CC_RS_READY && ui_app_top() == SCR_CONFIRM) U.m.focus = 0;
+    return 0;
 }
 
 static void foot_press(cc_btn_t b)
@@ -681,6 +765,7 @@ static void foot_press(cc_btn_t b)
     U.last_input_ms = U.now;
     U.dirty = 1;
     if (U.blank) { U.blank = 0; return; }
+    if (b == CC_BTN_R && foot_keep()) return;
     /* A tap on the footer's SAVE / DONE saves, whichever stepper was touched last. The right button
        still activates the focused stepper (the focus model); without this a tap on SAVE after a tap
        on -5 stepped -5 again instead of saving (QUESTIONS Q47). */
@@ -709,14 +794,18 @@ static void on_click(lv_event_t *e)
     int idx = (int)(uintptr_t)lv_event_get_user_data(e);
     U.tap_pending = 0;
     tap_note(U.touch_dragged ? "click-ignored-drag item/screen" : "click item/screen", idx, (int)ui_app_top());
-    if (U.touch_dragged) return;
+    if (U.touch_dragged || U.touch_reps) return; /* a drag, or a hold that has already stepped */
     U.had_input = 1;
     U.last_input_ms = U.now;
     U.dirty = 1;
     if (U.blank) { U.blank = 0; return; }
     const cc_view_t *v = cc_view();
     if (v->state == CC_RS_PAUSE_MENU) { cc_cmd_pause_menu_select(U.now, idx); return; }
-    if (v->state == CC_RS_CONFIRM_DISCARD) { cc_cmd_confirm_select(U.now, idx == 0 ? CC_CF_KEEP : CC_CF_DISCARD); return; }
+    if (v->state == CC_RS_CONFIRM_DISCARD) {
+        /* focus order: header back, KEEP RIDE, DISCARD RIDE; only the last one discards */
+        cc_cmd_confirm_select(U.now, idx == 2 ? CC_CF_DISCARD : CC_CF_KEEP);
+        return;
+    }
     if (v->state == CC_RS_PAUSED) {
         if (idx == 0) { cc_on_button(U.now, CC_BTN_L, 1); cc_on_button(U.now, CC_BTN_L, 0); }
         else { cc_on_button(U.now, CC_BTN_R, 1); cc_on_button(U.now, CC_BTN_R, 0); }
@@ -786,6 +875,10 @@ static void tap_xy(int16_t x, int16_t y)
         else if (y >= 226 && y < 280) cc_cmd_confirm_select(U.now, CC_CF_KEEP);
         return;
     }
+    if ((v->state == CC_RS_SUMMARY || (v->state == CC_RS_READY && ui_app_top() == SCR_SUMMARY)) && y >= 90) {
+        summary_flip(); /* the grid; the footer was handled above */
+        return;
+    }
     if (v->state == CC_RS_SUMMARY) return;
     ui_screen_id_t s = ui_app_top();
     int has_back = s == SCR_WORKOUT_DETAIL || s == SCR_ADD_SENSOR || s == SCR_POWER_METER || s == SCR_PROFILE || s == SCR_MAX_HR ||
@@ -806,8 +899,8 @@ static void tap_xy(int16_t x, int16_t y)
         return;
     }
     if ((s == SCR_PROFILE || s == SCR_MAX_HR) && y >= 170 && y < 234) {
-        int col = (x - 4) / 58;
-        if (col >= 0 && col < 4) { U.m.focus = col; activate(); }
+        int col = stepper_at(x, y);
+        if (col >= 0) { U.m.focus = col; activate(); }
         return;
     }
     if (s == SCR_CONFIRM) {
@@ -836,6 +929,7 @@ void ui_app_touch(int down, int16_t x, int16_t y)
             U.touch_dragged = 0;
             U.touch_ate = 0;
             U.tap_pending = 0;
+            U.touch_reps = 0;
             U.touch_x0 = x;
             U.touch_y0 = y;
             U.touch_last_y = y;
@@ -874,7 +968,7 @@ void ui_app_touch(int down, int16_t x, int16_t y)
         }
     } else if (U.touch_down) {
         U.touch_down = 0;
-        if (U.touch_ate) return;
+        if (U.touch_ate || U.touch_reps) return;
         /* No swipe page change while recording. Spec 4 gives touch no job while riding ("Not
            required"; the left button changes the page) and lists touch only for the pause menu and
            Confirm while paused. A page that changes under a wet glove or a raindrop is worse than one
@@ -926,10 +1020,12 @@ void ui_app_step(uint32_t now_ms)
     uint32_t prev_banner_id = cc_view()->banner.id;
     U.now = now_ms;
     gestures();
+    hold_repeat();
     const cc_view_t *v = cc_view();
     if (v->state != U.last_state) {
         if (v->state == CC_RS_READY && U.last_state != 0xFF) { reset_to(SCR_READY); ui_app_refresh_lists(); }
         if (v->state == CC_RS_RECORDING && U.last_state == CC_RS_READY) U.m.page = 0;
+        if (v->state == CC_RS_SUMMARY) U.m.summary_page = 0;
         /* A pause (by hand or auto-pause) shows Paused as always and closes the graph, so a resume
            returns to the ride page it was opened from. */
         if (v->state != CC_RS_RECORDING) U.graph = 0;

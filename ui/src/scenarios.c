@@ -27,6 +27,9 @@ void ui_model_demo(ui_model_t *m)
     v->settings.units = CC_UNITS_KM;
     v->settings.autopause = 1;
     v->settings.tz_min = 480;
+    v->alert_cfg.sounds = 1;
+    v->alert_cfg.drink_min = 15;
+    v->alert_cfg.eat_kj = 300;
     v->tz_min = 480;
     v->ring_n = 5;
     v->ring[0] = CC_PAGE_MAIN; v->ring[1] = CC_PAGE_WORKOUT; v->ring[2] = CC_PAGE_PLAN; v->ring[3] = CC_PAGE_CLIMB;
@@ -189,6 +192,51 @@ static void f_climb(ui_model_t *m)
     m->climb_pos = 105.0f / 224.0f;
 }
 
+/* One of the rider's own climbs under way (QUESTIONS Q61) */
+static void seg_base(ui_model_t *m, int kind, const char *name, int gap_ok, int32_t gap)
+{
+    f_climb(m);
+    cc_view_t *v = &m->v;
+    v->seg.count = 3; v->seg.active = 1; v->seg.kind = kind;
+    set_str(v->seg.name, sizeof v->seg.name, name);
+    v->seg.length_m = 2100; v->seg.pos_m = 900; v->seg.dist_left_m = 1200;
+    v->seg.ele_ok = 1; v->seg.ascent_m = 95; v->seg.ascent_left_m = 58; v->seg.elapsed_s = 214;
+    v->seg.best_ok = gap_ok; v->seg.best_s = 522;
+    v->seg.gap_ok = gap_ok; v->seg.gap_s = gap;
+    static const float e[24] = {20, 21, 24, 30, 38, 44, 47, 46, 45, 50, 58, 66, 72, 75, 80, 88, 94, 98, 99, 101, 106, 110, 113, 115};
+    memcpy(v->seg.prof, e, sizeof e);
+    v->seg.prof_n = 24; v->seg.prof_pos = 0.43f;
+}
+static void f_seg_ahead(ui_model_t *m) { seg_base(m, 1, "Greenmount Hill", 1, -12); }
+static void f_seg_behind(ui_model_t *m) { seg_base(m, 1, "Kalamunda Rd to the lookout car park", 1, 65); }
+static void f_seg_nobest(ui_model_t *m) { seg_base(m, 1, "Greenmount Hill", 0, 0); }
+static void f_seg_flat(ui_model_t *m)
+{
+    seg_base(m, 2, "Riverside Dr sprint", 1, 3);
+    for (int i = 0; i < 24; i++) m->v.seg.prof[i] = 4.0f + (float)(i % 3) * 0.4f;
+    m->v.seg.ascent_m = m->v.seg.ascent_left_m = 2;
+    m->v.grad_x10 = 3; m->v.steep = 0;
+}
+static void f_seg_noele(ui_model_t *m)
+{
+    seg_base(m, 2, "Riverside Dr sprint", 1, -754);
+    m->v.seg.ele_ok = 0; m->v.seg.prof_n = 0; m->v.seg.length_m = 12400; m->v.seg.dist_left_m = 11300;
+}
+
+/* Forecast wind (QUESTIONS Q62): rel_deg is where it comes from, clockwise from straight ahead */
+static void wind(ui_model_t *m, int rel_deg, int32_t head, int32_t gust)
+{
+    m->v.wind.ok = m->v.wind.rel_ok = 1;
+    m->v.wind.rel_deg = rel_deg;
+    m->v.wind.head_x10 = head;
+    m->v.wind.speed_x10 = head < 0 ? -head : head;
+    m->v.wind.gust_x10 = gust;
+}
+static void f_main_headwind(ui_model_t *m) { ui_model_demo(m); wind(m, 10, 232, 340); }
+static void f_main_tailwind(ui_model_t *m) { ui_model_demo(m); wind(m, 180, -180, 260); }
+static void f_main_crosswind(ui_model_t *m) { ui_model_demo(m); wind(m, 90, 0, 310); }
+static void f_main_quartering(ui_model_t *m) { ui_model_demo(m); wind(m, 315, 140, 310); }
+
 static void nav_base(ui_model_t *m, uint32_t to_turn)
 {
     ui_model_demo(m);
@@ -211,6 +259,9 @@ static void nav_base(ui_model_t *m, uint32_t to_turn)
     m->course_deg = 0;
 }
 static void f_nav_on(ui_model_t *m) { nav_base(m, 250); }
+static void f_nav_headwind(ui_model_t *m) { nav_base(m, 250); wind(m, 0, 232, 340); }
+static void f_nav_tailwind(ui_model_t *m) { nav_base(m, 50); wind(m, 225, -127, 280); }
+static void f_nav_crosswind(ui_model_t *m) { nav_base(m, 250); wind(m, 270, 0, 455); }
 static void f_nav_turn(ui_model_t *m) { nav_base(m, 50); }
 static void f_nav_off(ui_model_t *m)
 {
@@ -236,6 +287,8 @@ static void f_al_next(ui_model_t *m)
     alert(m, CC_AL_NEXTSTEP, CC_AL_STYLE_PANEL, cc_zone_rgb[1], "NEXT \xC2\xB7 RECOVER", "136\xE2\x80\x93" "150 W for 4:00", "5 s");
 }
 static void f_al_lap(ui_model_t *m) { alert(m, CC_AL_LAP, CC_AL_STYLE_PANEL, C_TEXT, "LAP 3", "5:12 \xC2\xB7 2.4 km", ""); }
+static void f_al_drink(ui_model_t *m) { alert(m, CC_AL_FUEL, CC_AL_STYLE_PANEL, C_TEXT, "DRINK", "15 min since the last one", ""); }
+static void f_al_fuel(ui_model_t *m) { alert(m, CC_AL_FUEL, CC_AL_STYLE_PANEL, C_TEXT, "EAT AND DRINK", "300 kJ \xC2\xB7 15 min", ""); }
 static void f_al_complete(ui_model_t *m) { alert(m, CC_AL_COMPLETE, CC_AL_STYLE_GREEN, C_GREEN, "WORKOUT COMPLETE", "4 x 8 min threshold", ""); }
 static void f_al_power(ui_model_t *m)
 {
@@ -247,6 +300,22 @@ static void f_al_batt(ui_model_t *m)
 {
     alert(m, CC_AL_LOWBATT, CC_AL_STYLE_ORANGE, C_ORANGE, "LOW BATTERY 15%", "Recording continues", "");
     m->v.battery_pct = 15;
+}
+static void f_al_segstart(ui_model_t *m)
+{
+    alert(m, CC_AL_SEGSTART, CC_AL_STYLE_PANEL, C_TEXT, "GREENMOUNT HILL", "2.1 km \xC2\xB7 95 m \xC2\xB7 4.5 %", "8:42");
+}
+static void f_al_segstart_flat(ui_model_t *m)
+{
+    alert(m, CC_AL_SEGSTART, CC_AL_STYLE_PANEL, C_TEXT, "KALAMUNDA RD TO THE LOOKOUT C", "2.1 km", "");
+}
+static void f_al_segfaster(ui_model_t *m)
+{
+    alert(m, CC_AL_SEGDONE, CC_AL_STYLE_GREEN, C_GREEN, "8:30", "12 s faster \xC2\xB7 GREENMOUNT HILL", "");
+}
+static void f_al_segslower(ui_model_t *m)
+{
+    alert(m, CC_AL_SEGDONE, CC_AL_STYLE_PANEL, C_TEXT, "8:47", "5 s slower \xC2\xB7 GREENMOUNT HILL", "");
 }
 static void f_al_hold(ui_model_t *m)
 {
@@ -331,6 +400,25 @@ static void summary(ui_model_t *m, int up)
     m->summary.ascent_m = 312; m->summary.has_ascent = 1; m->summary.avg_speed_mms = 6528;
     m->summary_uploaded = up;
 }
+/* Page 2 (QUESTIONS Q58): ride load, and the score of a workout ride. */
+static void summary_load(ui_model_t *m, int score)
+{
+    summary(m, 1);
+    m->summary_page = 1;
+    m->summary.has_np = 1; m->summary.np = 231; m->summary.work_kj = 1389;
+    m->summary.max_power = 612; m->summary.max_hr = 176;
+    m->summary_ftp = 260;
+    m->summary_has_score = score >= 0;
+    m->summary_score = (uint8_t)(score >= 0 ? score : 0);
+}
+static void f_sum_load(ui_model_t *m) { summary_load(m, 82); }
+static void f_sum_noscore(ui_model_t *m) { summary_load(m, -1); }
+static void f_sum_old(ui_model_t *m) /* a ride saved before Q58: its maxima are known, the load is not */
+{
+    summary(m, 1);
+    m->summary_page = 1;
+    m->summary.max_power = 612; m->summary.max_hr = 176;
+}
 static void f_sum_wait(ui_model_t *m) { summary(m, 0); }
 static void f_sum_up(ui_model_t *m) { summary(m, 1); }
 
@@ -357,6 +445,7 @@ static void f_ph(ui_model_t *m) { f_list(m); }
 static void f_ph_pair(ui_model_t *m) { f_list(m); m->phone = UI_PHONE_PAIRING; m->passkey = 482916; m->v.phone_connected = 0; }
 static void f_ph_none(ui_model_t *m) { f_list(m); m->phone = UI_PHONE_NOT_PAIRED; m->v.phone_connected = 0; }
 static void f_settings(ui_model_t *m) { f_list(m); }
+static void f_settings_alerts(ui_model_t *m) { f_list(m); m->scroll = 4; m->focus = 4; }
 
 /* ------------------------------------------------------------------ heart-rate graph (not a board) */
 /* A threshold interval and its recovery, at second s of the last 5 min (0 oldest): integers only, so
@@ -484,6 +573,23 @@ const ui_scenario_t ui_scenarios[] = {
     {"Nav", "ontrack", SCR_NAV, f_nav_on},
     {"Nav", "turn", SCR_NAV, f_nav_turn},
     {"Nav", "reroute", SCR_NAV, f_nav_off},
+    /* the rider's own segments and the forecast wind (QUESTIONS Q61, Q62); not mockup boards */
+    {"Climb", "segahead", SCR_CLIMB, f_seg_ahead},
+    {"Climb", "segbehind", SCR_CLIMB, f_seg_behind},
+    {"Climb", "segnobest", SCR_CLIMB, f_seg_nobest},
+    {"Climb", "segflat", SCR_CLIMB, f_seg_flat},
+    {"Climb", "segnoele", SCR_CLIMB, f_seg_noele},
+    {"Main", "headwind", SCR_MAIN, f_main_headwind},
+    {"Main", "tailwind", SCR_MAIN, f_main_tailwind},
+    {"Main", "crosswind", SCR_MAIN, f_main_crosswind},
+    {"Main", "quartering", SCR_MAIN, f_main_quartering},
+    {"Nav", "headwind", SCR_NAV, f_nav_headwind},
+    {"Nav", "tailwind", SCR_NAV, f_nav_tailwind},
+    {"Nav", "crosswind", SCR_NAV, f_nav_crosswind},
+    {"Alerts", "segstart", SCR_ALERTS, f_al_segstart},
+    {"Alerts", "segstartflat", SCR_ALERTS, f_al_segstart_flat},
+    {"Alerts", "segfaster", SCR_ALERTS, f_al_segfaster},
+    {"Alerts", "segslower", SCR_ALERTS, f_al_segslower},
     {"Workouts", "only", SCR_WORKOUTS, f_list},
     {"WorkoutDetail", "only", SCR_WORKOUT_DETAIL, f_wo_detail},
     {"Ready", "ready", SCR_READY, f_ready},
@@ -524,6 +630,12 @@ const ui_scenario_t ui_scenarios[] = {
     {"Phone", "pairing", SCR_PHONE, f_ph_pair},
     {"Phone", "notpaired", SCR_PHONE, f_ph_none},
     {"Settings", "only", SCR_SETTINGS, f_settings},
+    {"Settings", "alerts", SCR_SETTINGS, f_settings_alerts}, /* Q59, Q60; not on the board */
+    {"Summary", "load", SCR_SUMMARY, f_sum_load},             /* page 2 (Q58) */
+    {"Summary", "loadnoscore", SCR_SUMMARY, f_sum_noscore},
+    {"Summary", "loadold", SCR_SUMMARY, f_sum_old},
+    {"Alerts", "drink", SCR_ALERTS, f_al_drink},
+    {"Alerts", "fuel", SCR_ALERTS, f_al_fuel},
     {"HrGraph", "data", SCR_HR_GRAPH, f_hrg_data},
     {"HrGraph", "gaps", SCR_HR_GRAPH, f_hrg_gaps},
     {"HrGraph", "lost", SCR_HR_GRAPH, f_hrg_lost},

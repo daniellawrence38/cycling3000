@@ -1,5 +1,6 @@
 package cc700.sync
 
+import cc700.link.Caps
 import cc700.link.Hello
 import cc700.link.LinkClient
 import cc700.link.LinkException
@@ -8,6 +9,7 @@ import cc700.link.ObjInfo
 import cc700.link.Op
 import cc700.link.RideInfo
 import cc700.link.Status
+import cc700.segment.OBJ_KIND_SEGMENT
 import cc700.testing.SocketTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,6 +90,8 @@ data class UnitStatus(
     val error: String? = null,
     /** The unit refused this phone's bond twice in a row: only Forget unit and a new pairing help. */
     val needsRepair: Boolean = false,
+    /** The extensions this unit knows (docs/PROTOCOL-EXT.md); null on an older unit. */
+    val caps: Caps? = null,
 ) {
     val connected get() = state == LinkState.CONNECTED
     /** 0 ready, 1 recording, 2 paused (HELLO, EVENT_STATE). */
@@ -272,6 +276,22 @@ class UnitSession(
         lists(c)
     }
 
+    // docs/PROTOCOL-EXT.md: only for a unit whose caps say so.
+    fun segmentList(): List<ObjInfo> = call { c -> c.objList(OBJ_KIND_SEGMENT) }
+
+    /** Returns OK or EXISTS. */
+    fun segmentPut(obj: ByteArray): Int = call { c -> c.put(OBJ_KIND_SEGMENT, obj) }
+
+    fun segmentDelete(id: ByteArray) = call { c ->
+        val st = c.delete(OBJ_KIND_SEGMENT, id)
+        if (st != Status.OK && st != Status.NOT_FOUND) throw UnitRefused(st, statusText(st))
+    }
+
+    fun windSet(payload: ByteArray) = call { c ->
+        val st = c.windSet(payload)
+        if (st != Status.OK) throw UnitRefused(st, statusText(st))
+    }
+
     fun rideList(): List<RideInfo> = call { c -> c.rideList().also { _status.value = _status.value.copy(rides = it) } }
 
     fun rideFetch(rideId: Long): ByteArray = call { c ->
@@ -343,7 +363,8 @@ class UnitSession(
     private fun mirror(u: PairedUnit) {
         val c = client!!
         val m = c.connect(nowS(), tzMin())
-        _status.value = UnitStatus(LinkState.CONNECTED, u, m.hello, m.ftp, m.workouts, m.routes, m.rides)
+        _status.value = UnitStatus(LinkState.CONNECTED, u, m.hello, m.ftp, m.workouts, m.routes, m.rides,
+            caps = m.caps)
     }
 
     private fun lists(c: LinkClient) {

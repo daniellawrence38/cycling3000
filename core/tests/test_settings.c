@@ -295,6 +295,77 @@ static void test_profile_power_cut_every_byte(void)
     }
 }
 
+/* ---------------------------------------------------------------- alert options (Q59, Q60) */
+static void test_alertcfg_absent_and_round_trip(void)
+{
+    cc_alertcfg_t c, r;
+    cc_slots_t sl;
+    TEST_ASSERT_EQUAL_INT(0, cc_alertcfg_load(fs, &c, &sl));
+    TEST_ASSERT_EQUAL_INT(1, c.sounds);
+    TEST_ASSERT_EQUAL_INT(15, c.drink_min);
+    TEST_ASSERT_EQUAL_INT(300, c.eat_kj);
+    for (int i = 0; i < 5; i++) {
+        c.sounds = (uint8_t)(i & 1);
+        c.drink_min = cc_drink_next(c.drink_min);
+        c.eat_kj = cc_eat_next(c.eat_kj);
+        TEST_ASSERT_EQUAL_INT(0, cc_alertcfg_save(fs, &c, &sl));
+        cc_slots_t l2;
+        TEST_ASSERT_EQUAL_INT(1, cc_alertcfg_load(fs, &r, &l2));
+        TEST_ASSERT_EQUAL_INT(c.sounds, r.sounds);
+        TEST_ASSERT_EQUAL_INT(c.drink_min, r.drink_min);
+        TEST_ASSERT_EQUAL_INT(c.eat_kj, r.eat_kj);
+    }
+    TEST_ASSERT_EQUAL_INT(0, cc_drink_next(30));
+    TEST_ASSERT_EQUAL_INT(10, cc_drink_next(0));
+    TEST_ASSERT_EQUAL_INT(0, cc_eat_next(500));
+    TEST_ASSERT_EQUAL_INT(200, cc_eat_next(0));
+}
+
+static void test_alertcfg_bad_values(void)
+{
+    cc_alertcfg_t c = {1, 20, 400}, r;
+    uint8_t b[24] = {0};
+    uint32_t seq;
+    TEST_ASSERT_EQUAL_UINT(15, cc_alertcfg_encode(&c, 5, b));
+    TEST_ASSERT_EQUAL_INT(1, cc_alertcfg_decode(b, 15, &r, &seq));
+    TEST_ASSERT_EQUAL_INT(1, cc_alertcfg_decode(b, 24, &r, &seq)); /* a longer record */
+    for (size_t n = 0; n < 15; n++)
+        TEST_ASSERT_EQUAL_INT(0, cc_alertcfg_decode(b, n, &r, &seq));
+    for (int i = 0; i < 15; i++) {
+        cc_alertcfg_encode(&c, 5, b);
+        b[i] ^= 0x40;
+        TEST_ASSERT_EQUAL_INT(0, cc_alertcfg_decode(b, 15, &r, &seq));
+    }
+    cc_alertcfg_t bad = {1, 7, 250};
+    TEST_ASSERT_FALSE(cc_alertcfg_valid(&bad));
+    cc_alertcfg_encode(&bad, 9, b);
+    TEST_ASSERT_EQUAL_INT(1, cc_alertcfg_decode(b, 15, &r, &seq));
+    TEST_ASSERT_EQUAL_INT(15, r.drink_min);
+    TEST_ASSERT_EQUAL_INT(300, r.eat_kj);
+}
+
+static void test_alertcfg_power_cut_every_byte(void)
+{
+    for (int cut = 0; cut <= CC_ALERTCFG_LEN; cut++) {
+        memfs_reset(fs);
+        cc_alertcfg_t c, r;
+        cc_slots_t sl;
+        cc_alertcfg_load(fs, &c, &sl);
+        c.eat_kj = 200; cc_alertcfg_save(fs, &c, &sl);
+        c.eat_kj = 400; cc_alertcfg_save(fs, &c, &sl);
+        memfs_cut_after_bytes(fs, cut);
+        c.eat_kj = 500;
+        int rc = cc_alertcfg_save(fs, &c, &sl);
+        memfs_power_cycle(fs);
+        cc_slots_t l2;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, cc_alertcfg_load(fs, &r, &l2), "nothing loadable");
+        if (rc == 0)
+            TEST_ASSERT_EQUAL_INT(500, r.eat_kj);
+        else
+            TEST_ASSERT_TRUE(r.eat_kj == 400 || r.eat_kj == 500);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -309,5 +380,8 @@ int main(void)
     RUN_TEST(test_corrupt_both_keeps_files);
     RUN_TEST(test_power_cut_every_byte);
     RUN_TEST(test_bonds);
+    RUN_TEST(test_alertcfg_absent_and_round_trip);
+    RUN_TEST(test_alertcfg_bad_values);
+    RUN_TEST(test_alertcfg_power_cut_every_byte);
     return UNITY_END();
 }

@@ -79,7 +79,7 @@ abstract class ProtocolSuite {
         assertEquals(Status.NO_SESSION, data(0, obj).first)
         assertEquals(Status.NO_SESSION, c.request(Op.PUT_END).first)
         assertEquals(Status.TOO_BIG, begin(1, obj, 4097))
-        assertEquals(Status.BAD_ARG, begin(3, obj))
+        assertEquals(Status.BAD_ARG, begin(4, obj)) // kind 3 is a segment (PROTOCOL-EXT)
         // BAD_CRC: the data differs from the CRC given at BEGIN
         assertEquals(Status.OK, begin(1, obj))
         val bad = obj.copyOf(); bad[40] = (bad[40].toInt() xor 1).toByte()
@@ -102,7 +102,7 @@ abstract class ProtocolSuite {
 
     @Test fun unknownOpcodeAndReservedReqId() {
         val c = client()
-        assertEquals(Status.BAD_OPCODE, c.request(0x05).first)
+        assertEquals(Status.BAD_OPCODE, c.request(0x07).first) // 0x05 and 0x06 are PROTOCOL-EXT
         assertEquals(Status.BAD_OPCODE, c.request(0x7F).first)
         assertEquals(Status.OK, c.hello().let { 0 })
     }
@@ -142,6 +142,16 @@ abstract class ProtocolSuite {
         assertEquals(Status.BUSY, c.request(Op.PUT_BEGIN, ByteArray(17)).first)
         assertEquals(Status.BUSY, c.request(Op.RIDE_LIST).first)
         assertEquals(Status.BUSY, c.request(Op.OBJ_DELETE, ByteArray(9)).first)
+    }
+
+    /** A unit either knows the extensions or says nothing about them (docs/PROTOCOL-EXT.md). */
+    @Test fun capsOrAnOlderUnit() {
+        val c = client()
+        val m = c.connect(1793000000, 480)
+        val caps = m.caps
+        if (caps == null) assertEquals(Status.BAD_OPCODE, c.request(Op.CAPS_GET).first)
+        else if (caps.segments) assertEquals(0, c.objList(3).size)
+        assertEquals(200, c.ftpGet()) // the link carries on either way
     }
 
     @Test fun connectSequence() {

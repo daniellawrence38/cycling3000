@@ -23,8 +23,9 @@ sealed class UploadResult {
     data class Duplicate(val activityId: String?) : UploadResult()
     /** 401: stop and ask for a new key. */
     object Unauthorized : UploadResult()
-    /** 429 or 5xx (or no connection): retry later with backoff (WorkManager). */
-    data class RetryLater(val code: Int) : UploadResult()
+    /** 429 or 5xx, no connection, or a duplicate check that could not be done: retry later with backoff
+     * (WorkManager). [reason] says why when [code] alone would not. */
+    data class RetryLater(val code: Int, val reason: String? = null) : UploadResult()
     /** Any other 4xx: mark the ride failed with the server's message. */
     data class Failed(val code: Int, val message: String) : UploadResult()
 }
@@ -47,7 +48,8 @@ class IntervalsClient(
     private fun activitiesUrl() = base.newBuilder().addPathSegments("api/v1/athlete/0/activities")
 
     /** Finds an activity starting within 60 s of [startUtc]. Returns its id, "" if found without an id,
-     * or null if none. Throws [HttpStatus] on an HTTP error. */
+     * or null if none. Throws [HttpStatus] on an HTTP error and [NotAnActivityList] when a successful
+     * reply is not a JSON array. */
     fun findDuplicate(startUtc: Long): String? {
         val day = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
         val url = activitiesUrl()
@@ -56,7 +58,9 @@ class IntervalsClient(
             .build()
         http.newCall(Request.Builder().url(url).header("Authorization", auth()).build()).execute().use { r ->
             if (!r.isSuccessful) throw HttpStatus(r.code, r.body?.string().orEmpty())
-            val arr = json.parseToJsonElement(r.body?.string() ?: "[]") as? JsonArray ?: return null
+            val text = r.body?.string().orEmpty()
+            val arr = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonArray
+                ?: throw NotAnActivityList(r.code)
             var entries = 0
             var usable = 0
             for (e in arr) {
@@ -84,6 +88,11 @@ class IntervalsClient(
 
     class HttpStatus(val code: Int, val body: String) : Exception("HTTP $code")
 
+    /** A successful reply that is not a list at all (an error object, a maintenance or sign-in page), so
+     * a duplicate cannot be ruled out. */
+    class NotAnActivityList(val code: Int) :
+        Exception("the duplicate check could not read the reply from Intervals.icu (HTTP $code)")
+
     /** The activity list came back with entries but none carried a start time this code could read,
      * so a duplicate cannot be ruled out. Raised rather than reporting "no duplicate", because that
      * answer uploads the ride a second time (E9). */
@@ -96,6 +105,8 @@ class IntervalsClient(
             if (dup != null) return UploadResult.Duplicate(dup.ifEmpty { null })
         } catch (e: HttpStatus) {
             return classify(e.code, e.body)
+        } catch (e: NotAnActivityList) {
+            return UploadResult.RetryLater(e.code, e.message)
         } catch (e: UnreadableActivityList) {
             // Visible and retryable, never a silent second upload (E9).
             return UploadResult.Failed(0, e.message ?: "the duplicate check could not be completed")

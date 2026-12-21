@@ -78,7 +78,7 @@ void cc_chan_second(cc_chan_t *c, uint32_t now_ms)
     if (c->n > 0) {
         v = cc_bin_mean(c->sum, c->n);
         ok = 1;
-    } else if (c->have_sample && c->count > 0 && c->ring_ok[c->head] && now_ms - c->last_ms <= CC_POWER_STALE_MS) {
+    } else if (c->have_sample && c->count > 0 && c->ring_ok[c->head] && cc_ms_since(now_ms, c->last_ms) <= CC_POWER_STALE_MS) {
         v = c->ring[c->head];
         ok = 1;
     }
@@ -120,7 +120,7 @@ int cc_chan_avg(const cc_chan_t *c, int n, int32_t *v)
 
 int cc_chan_lost(const cc_chan_t *c, uint32_t now_ms)
 {
-    return c->have_sample && now_ms - c->last_ms >= c->lost_ms;
+    return c->have_sample && cc_ms_since(now_ms, c->last_ms) >= (int64_t)c->lost_ms;
 }
 
 /* ------------------------------------------------------------------ sensors */
@@ -183,7 +183,7 @@ int cc_sensors_cadence(const cc_sensors_t *s, uint32_t now_ms, int32_t *rpm)
         return 0;
     if (!s->crank_have)
         return 0; /* the meter sends no crank data */
-    if (now_ms - s->crank_event_ms >= CC_CADENCE_ZERO_MS) {
+    if (cc_ms_since(now_ms, s->crank_event_ms) >= CC_CADENCE_ZERO_MS) {
         *rpm = 0; /* no new crank event for 3 s while power is not lost */
         return 1;
     }

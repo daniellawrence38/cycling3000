@@ -136,20 +136,40 @@ static void m16(msg_t *m, uint32_t v) { cc_put_u16(m->b + m->n, (uint16_t)v); m-
 static void m32(msg_t *m, uint32_t v) { cc_put_u32(m->b + m->n, v); m->n += 4; }
 static uint32_t fts(uint32_t unix_ts) { return unix_ts - CC_FIT_EPOCH; }
 
+uint32_t cc_fit_real_ts(uint32_t unix_ts, int32_t offset)
+{
+    return unix_ts >= CC_FIT_PROVISIONAL_BASE && unix_ts < CC_FIT_PROVISIONAL_END ? unix_ts + (uint32_t)offset : unix_ts;
+}
+
+static int file_open(cc_fit_t *w)
+{
+    if (!w->open) {
+        w->f = w->fs->open(w->fs, w->path, HAL_FS_READ | HAL_FS_WRITE | HAL_FS_CREATE);
+        w->open = w->f >= 0;
+    }
+    return w->open ? 0 : -1;
+}
+
+/* After any error on the file. FatFS keeps a disk error on the open file (fp->err) and fails every later
+   call on it, so the next attempt has to start from a newly opened one. */
+static int file_failed(cc_fit_t *w)
+{
+    if (w->open)
+        w->fs->close(w->fs, w->f);
+    w->open = 0;
+    w->io_error = 1;
+    return -1;
+}
+
+/* Writes and syncs the buffer. The bytes leave the buffer only once they are synced: closing a file after
+   an error loses what was written but not synced, so those bytes must still be here to write again. */
 static int buf_write_out(cc_fit_t *w)
 {
     if (w->buf_len == 0)
         return 0;
-    if (!w->open) {
-        w->f = w->fs->open(w->fs, w->path, HAL_FS_READ | HAL_FS_WRITE | HAL_FS_CREATE);
-        if (w->f < 0) { w->io_error = 1; return -1; }
-        w->open = 1;
-    }
-    if (w->fs->seek(w->fs, w->f, w->file_pos) != 0 ||
-        w->fs->write(w->fs, w->f, w->buf, w->buf_len) != (int32_t)w->buf_len) {
-        w->io_error = 1;
-        return -1;
-    }
+    if (file_open(w) != 0 || w->fs->seek(w->fs, w->f, w->file_pos) != 0 ||
+        w->fs->write(w->fs, w->f, w->buf, w->buf_len) != (int32_t)w->buf_len || w->fs->fsync(w->fs, w->f) != 0)
+        return file_failed(w);
     w->file_pos += w->buf_len;
     w->buf_len = 0;
     w->io_error = 0;
@@ -225,12 +245,7 @@ int cc_fit_begin(cc_fit_t *w, hal_fs_t *fs, const char *path, uint32_t start_ts)
     emit(w, m.b, m.n, 0);
     acc_start(&w->session, start_ts, 0, 0);
     acc_start(&w->lap, start_ts, 0, 0);
-    int rc = buf_write_out(w);
-    if (rc == 0 && w->fs->fsync(w->fs, w->f) != 0) {
-        w->io_error = 1;
-        rc = -1;
-    }
-    return rc;
+    return buf_write_out(w);
 }
 
 void cc_fit_event_timer(cc_fit_t *w, uint32_t ts, int start)
@@ -272,6 +287,8 @@ void cc_fit_record(cc_fit_t *w, const cc_fit_record_t *r)
         return; /* dropped: totals must match the records in the file */
     acc_record(&w->session, r);
     acc_record(&w->lap, r);
+    if (r->has_power)
+        cc_load_add(&w->load, r->power);
 }
 
 static void lap_message(msg_t *m, const cc_fit_acc_t *a, uint16_t index, uint32_t ts, int trigger)
@@ -310,16 +327,7 @@ void cc_fit_lap(cc_fit_t *w, uint32_t ts, int trigger)
     acc_start(&w->lap, ts, w->session.dist_cm, w->session.timer_running);
 }
 
-int cc_fit_flush(cc_fit_t *w)
-{
-    if (buf_write_out(w) != 0)
-        return -1;
-    if (!w->open || w->fs->fsync(w->fs, w->f) != 0) {
-        w->io_error = 1;
-        return -1;
-    }
-    return 0;
-}
+int cc_fit_flush(cc_fit_t *w) { return buf_write_out(w); }
 
 void cc_fit_summary(const cc_fit_t *w, cc_fit_summary_t *s)
 {
@@ -342,10 +350,17 @@ void cc_fit_summary(const cc_fit_t *w, cc_fit_summary_t *s)
     s->avg_speed_mms = s->timer_s ? (uint32_t)cc_div_half_up((int64_t)a->dist_cm * 10, s->timer_s) : 0;
     s->records = a->records;
     s->laps = w->laps;
+    int32_t np;
+    s->has_np = cc_load_np(&w->load, &np);
+    s->np = s->has_np ? (uint16_t)(np > 65535 ? 65535 : np) : 0;
+    uint32_t kj = cc_load_kj(&w->load);
+    s->work_kj = (uint16_t)(kj > 65535 ? 65535 : kj); /* 0 when there was no power */
 }
 
 int cc_fit_close_messages(cc_fit_t *w, uint32_t end_ts, int32_t ascent_override_m)
 {
+    if (w->closed)
+        return cc_fit_flush(w);
     if (end_ts < w->session.last_ts)
         end_ts = w->session.last_ts;
     if (w->session.timer_running)
@@ -393,6 +408,7 @@ int cc_fit_close_messages(cc_fit_t *w, uint32_t end_ts, int32_t ascent_override_
     m8(&m, EV_ACTIVITY);
     m8(&m, ET_STOP);
     emit(w, m.b, m.n, 0);
+    w->closed = 1;
     return cc_fit_flush(w);
 }
 
@@ -417,6 +433,7 @@ typedef struct {
     uint8_t cache[4096];
     uint32_t off, len;
     int valid;
+    int err; /* a read failed, which is not the end of the file */
 } fsrd_t;
 static int fs_rd(void *ctx, uint32_t off, uint8_t *dst, uint32_t n)
 {
@@ -425,11 +442,14 @@ static int fs_rd(void *ctx, uint32_t off, uint8_t *dst, uint32_t n)
     while (done < n) {
         uint32_t o = off + done;
         if (!r->valid || o < r->off || o >= r->off + r->len) {
-            if (r->fs->seek(r->fs, r->f, o) != 0)
+            if (r->fs->seek(r->fs, r->f, o) != 0) {
+                r->err = 1;
                 return (int)done;
+            }
             int32_t got = r->fs->read(r->fs, r->f, r->cache, sizeof r->cache);
             if (got <= 0) {
                 r->valid = 0;
+                r->err |= got < 0;
                 return (int)done;
             }
             r->off = o;
@@ -475,8 +495,10 @@ static uint32_t fld(const uint8_t *d, const ldef_t *ld, uint8_t num, int *presen
     return 0;
 }
 
-static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, cc_fit_walk_t *out, patch_fn patch,
-                void *pctx)
+/* Provisional times are read with `offset` added, so a file whose times are partly shifted (the power went
+   during cc_fit_finalise) still gives one consistent ride. */
+static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, int32_t offset, cc_fit_walk_t *out,
+                patch_fn patch, void *pctx)
 {
     static ldef_t defs[16];
     uint8_t h[14];
@@ -535,14 +557,14 @@ static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, cc_fit_w
         }
         uint32_t ts = fld(d, ld, 253, &p);
         int has_ts = p && ts != 0xFFFFFFFFu;
-        uint32_t uts = ts + CC_FIT_EPOCH;
+        uint32_t uts = cc_fit_real_ts(ts + CC_FIT_EPOCH, offset);
         switch (ld->global) {
         case G_FILE_ID: {
-            uint32_t tc = fld(d, ld, 4, &p);
+            uint32_t tc = cc_fit_real_ts(fld(d, ld, 4, &p) + CC_FIT_EPOCH, offset);
             if (p && !started) {
-                acc_start(&out->session, tc + CC_FIT_EPOCH, 0, 0);
-                acc_start(&out->lap, tc + CC_FIT_EPOCH, 0, 0);
-                out->first_ts = tc + CC_FIT_EPOCH;
+                acc_start(&out->session, tc, 0, 0);
+                acc_start(&out->lap, tc, 0, 0);
+                out->first_ts = tc;
                 started = 1;
             }
             break;
@@ -577,6 +599,8 @@ static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, cc_fit_w
             if (p && v != 0xFFFF) { r.has_power = 1; r.power = (uint16_t)v; }
             acc_record(&out->session, &r);
             acc_record(&out->lap, &r);
+            if (r.has_power)
+                cc_load_add(&out->load, r.power);
             out->records++;
             break;
         }
@@ -613,7 +637,7 @@ static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, cc_fit_w
 int cc_fit_walk(const uint8_t *b, uint32_t len, int stop_at_session, cc_fit_walk_t *out)
 {
     memrd_t m = {b, len};
-    if (!walk(mem_rd, &m, len, stop_at_session, out, NULL, NULL))
+    if (!walk(mem_rd, &m, len, stop_at_session, 0, out, NULL, NULL))
         return 0;
     return (int)out->end;
 }
@@ -645,7 +669,7 @@ uint32_t cc_fit_shift_times(uint8_t *b, uint32_t end, int32_t offset)
     memrd_t m = {b, end};
     mempatch_t p = {b, offset, 0};
     cc_fit_walk_t w;
-    walk(mem_rd, &m, end, 0, &w, mem_patch, &p);
+    walk(mem_rd, &m, end, 0, 0, &w, mem_patch, &p);
     return p.n;
 }
 
@@ -654,10 +678,11 @@ typedef struct { hal_fs_t *fs; hal_file_t f; int32_t offset; int err; fsrd_t *rd
 static void fs_patch(void *ctx, uint32_t off, uint32_t v)
 {
     fspatch_t *p = ctx;
-    if (v == 0xFFFFFFFFu)
-        return;
+    uint32_t real = v == 0xFFFFFFFFu ? v : fts(cc_fit_real_ts(v + CC_FIT_EPOCH, p->offset));
+    if (real == v)
+        return; /* no time, or shifted by an attempt that was interrupted */
     uint8_t b[4];
-    cc_put_u32(b, v + (uint32_t)p->offset);
+    cc_put_u32(b, real);
     if (p->fs->seek(p->fs, p->f, off) != 0 || p->fs->write(p->fs, p->f, b, 4) != 4)
         p->err = 1;
     p->rd->valid = 0; /* the cache may hold the old bytes */
@@ -669,6 +694,8 @@ int cc_fit_finalise(cc_fit_t *w, int32_t time_offset, const char *final_path, cc
     hal_fs_t *fs = w->fs;
     if (cc_fit_flush(w) != 0)
         return -1;
+    if (file_open(w) != 0)
+        return file_failed(w);
     uint32_t end = 14 + w->data_size;
     static fsrd_t rd;
     memset(&rd, 0, sizeof rd);
@@ -677,16 +704,16 @@ int cc_fit_finalise(cc_fit_t *w, int32_t time_offset, const char *final_path, cc
     if (time_offset != 0) {
         fspatch_t p = {fs, w->f, time_offset, 0, &rd};
         cc_fit_walk_t tmp;
-        walk(fs_rd, &rd, end, 0, &tmp, fs_patch, &p);
-        if (p.err)
-            return -1;
-        w->session.start_ts += (uint32_t)time_offset;
-        w->session.last_ts += (uint32_t)time_offset;
+        walk(fs_rd, &rd, end, 0, 0, &tmp, fs_patch, &p);
+        if (p.err || rd.err)
+            return file_failed(w);
+        w->session.start_ts = cc_fit_real_ts(w->session.start_ts, time_offset);
+        w->session.last_ts = cc_fit_real_ts(w->session.last_ts, time_offset);
     }
     uint8_t h[14];
     header_bytes(h, w->data_size);
     if (fs->seek(fs, w->f, 0) != 0 || fs->write(fs, w->f, h, 14) != 14)
-        return -1;
+        return file_failed(w);
     rd.valid = 0;
     uint16_t crc = 0;
     uint32_t crc32 = 0;
@@ -694,7 +721,7 @@ int cc_fit_finalise(cc_fit_t *w, int32_t time_offset, const char *final_path, cc
     for (uint32_t o = 0; o < end;) {
         uint32_t n = end - o < sizeof chunk ? end - o : (uint32_t)sizeof chunk;
         if (fs_rd(&rd, o, chunk, n) != (int)n)
-            return -1;
+            return file_failed(w);
         crc = cc_fit_crc16(crc, chunk, n);
         crc32 = cc_crc32_update(crc32, chunk, n);
         o += n;
@@ -703,10 +730,10 @@ int cc_fit_finalise(cc_fit_t *w, int32_t time_offset, const char *final_path, cc
     cc_put_u16(c, crc);
     crc32 = cc_crc32_update(crc32, c, 2);
     if (fs->seek(fs, w->f, end) != 0 || fs->write(fs, w->f, c, 2) != 2 || fs->fsync(fs, w->f) != 0)
-        return -1;
-    if (fs->close(fs, w->f) != 0)
-        return -1;
+        return file_failed(w);
     w->open = 0;
+    if (fs->close(fs, w->f) != 0)
+        return file_failed(w);
     if (final_path && strcmp(w->path, final_path) != 0 && fs->rename(fs, w->path, final_path) != 0)
         return -1;
     if (sum)
@@ -752,9 +779,24 @@ static int recover(recover_mem_t *m, hal_fs_t *fs, const char *part_path, const 
         fs->close(fs, rd->f);
         return -1;
     }
-    int ok = walk(fs_rd, rd, (uint32_t)len, 1, wk, NULL, NULL);
+    /* A failed read looks like the end of the file to the walk, and would cut the ride short: read again.
+       If it keeps failing the rest cannot be read, and what comes before it is still worth saving. */
+    int ok = 0;
+    for (int tries = 0; tries < 3; tries++) {
+        rd->err = 0;
+        rd->valid = 0;
+        ok = walk(fs_rd, rd, (uint32_t)len, 1, time_offset, wk, NULL, NULL);
+        if (!rd->err)
+            break;
+        fs->close(fs, rd->f);
+        rd->f = fs->open(fs, part_path, HAL_FS_READ);
+        if (rd->f < 0)
+            return -1;
+    }
     if (!ok || wk->records == 0) {
         fs->close(fs, rd->f);
+        if (rd->err)
+            return -1;
         return fs->remove(fs, part_path) == 0 ? 1 : -1;
     }
     /* Copy the complete messages into the work file */
@@ -787,6 +829,7 @@ static int recover(recover_mem_t *m, hal_fs_t *fs, const char *part_path, const 
     w->data_size = wk->end - 14;
     w->session = wk->session;
     w->lap = wk->lap;
+    w->load = wk->load;
     w->laps = (uint16_t)wk->laps;
     w->final_lap_written = wk->final_lap;
     uint32_t end_ts = wk->last_ts ? wk->last_ts : wk->first_ts;
@@ -796,7 +839,9 @@ static int recover(recover_mem_t *m, hal_fs_t *fs, const char *part_path, const 
         return -1;
     if (cc_fit_finalise(w, time_offset, final_path, sum, file_crc32, file_size) != 0)
         return -1;
-    return fs->remove(fs, part_path) == 0 ? 0 : -1;
+    if (final_path) /* only now: until the ride has its final name the .part is what recovers it */
+        fs->remove(fs, part_path);
+    return 0;
 }
 
 int cc_fit_recover(hal_fs_t *fs, const char *part_path, const char *work_path, const char *final_path,

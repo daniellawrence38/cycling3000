@@ -45,8 +45,11 @@ class RideSync(
         runCatching { fetchNew() }
     }
 
-    /** Fetches every ride the unit holds that is not uploaded and not already on the phone. Returns how
-     * many were fetched. */
+    /**
+     * Fetches every ride the unit holds that is not uploaded and not already on the phone. Returns how
+     * many were fetched. A ride that cannot be fetched is recorded as FAILED with no file, so that the
+     * next pass tries it again, and the rest carry on. Only a lost link ends the pass.
+     */
     @Synchronized
     fun fetchNew(): Int {
         val onUnit = unit.rideList()
@@ -57,20 +60,35 @@ class RideSync(
                 if (have != null && have.state != RideState.UPLOADED) put(have.copy(state = RideState.UPLOADED, markedOnUnit = true, message = ""))
                 continue
             }
-            if (have != null && files.read(have.fileName) != null) continue
             if (have != null && have.state == RideState.UPLOADED) continue
-            val data = unit.rideFetch(ri.rideId)
-            val rec = RideRecord(
-                rideId = ri.rideId, sizeBytes = ri.size, durationS = ri.durationS, distanceM = ri.distanceM, flags = ri.flags,
-                state = if (ri.timeUnknown) RideState.NEEDS_DATE else RideState.WAITING,
-                startUtc = if (ri.timeUnknown) (fitStartUtc(data) ?: ri.rideId) else ri.rideId,
-            )
-            files.write(rec.fileName, data)
-            put(rec)
-            n++
+            // A file of the wrong length (a write cut short) does not count as held.
+            if (have != null && files.read(have.fileName)?.size?.toLong() == have.sizeBytes) continue
+            val blank = RideRecord(ri.rideId, ri.size, ri.durationS, ri.distanceM, ri.flags, RideState.WAITING, ri.rideId)
+            val rec = (have ?: blank).copy(sizeBytes = ri.size, durationS = ri.durationS, distanceM = ri.distanceM, flags = ri.flags)
+            try {
+                save(rec, unit.rideFetch(ri.rideId))
+                n++
+            } catch (e: Exception) {
+                if (!unit.connected) throw e
+                put(rec.copy(state = RideState.FAILED, message = "Could not fetch this ride from the unit: " +
+                    "${(e.message ?: e.javaClass.simpleName).trimEnd('.')}. The next sync tries again."))
+            }
         }
         publish()
         return n
+    }
+
+    /** Stores a fetched FIT file and queues its ride. A time-unknown ride keeps a date already entered
+     * for it. Throws, storing nothing, if such a ride's file cannot be read. */
+    private fun save(r: RideRecord, data: ByteArray) {
+        val dated = r.timeOffsetS != 0L
+        val rec = r.copy(
+            state = if (r.timeUnknown && !dated) RideState.NEEDS_DATE else RideState.WAITING,
+            startUtc = if (r.timeUnknown && !dated) (fitStartUtc(data) ?: r.rideId) else r.startUtc,
+            message = "",
+        )
+        files.write(rec.fileName, data)
+        put(rec)
     }
 
     /** Daniel's date for a "time unknown" ride: the FIT times are shifted so the ride starts at
@@ -83,10 +101,12 @@ class RideSync(
         put(r.copy(state = RideState.WAITING, startUtc = startUtc, timeOffsetS = startUtc - provisional, message = ""))
     }
 
-    /** Puts a FAILED or NEEDS_KEY ride back in the queue. */
+    /** Puts a FAILED or NEEDS_KEY ride back in the queue. A ride that was never fetched stays FAILED:
+     * there is nothing to upload until a sync brings its file. */
     @Synchronized
     fun retry(rideId: Long) {
         val r = store.get(rideId) ?: return
+        if (r.state == RideState.FAILED && !hasFit(r)) return
         if (r.state == RideState.FAILED || r.state == RideState.NEEDS_KEY) put(r.copy(state = RideState.WAITING, message = ""))
     }
 
@@ -101,7 +121,9 @@ class RideSync(
     @Synchronized
     fun fetchFit(r: RideRecord): ByteArray {
         val data = unit.rideFetch(r.rideId)
-        files.write(r.fileName, data)
+        val current = store.get(r.rideId)
+        // A ride whose fetch had failed now has its file: queue it as a sync would.
+        if (current?.state == RideState.FAILED && !hasFit(current)) save(current, data) else files.write(r.fileName, data)
         return if (r.timeOffsetS != 0L) shiftFitTimes(data, r.timeOffsetS) else data
     }
 
@@ -139,14 +161,26 @@ class RideSync(
             return UploadPass(0, 0, 0, false, true)
         }
         for (r in queue) {
-            val data = uploadBytes(r)
-            if (data == null) {
-                put(r.copy(state = RideState.FAILED, message = "The ride file is missing on the phone. Sync again."))
+            // Whatever goes wrong with one ride must not hold back the rides behind it.
+            val res = try {
+                val data = uploadBytes(r)
+                if (data == null) {
+                    put(r.copy(state = RideState.FAILED, message = "The ride file is missing on the phone. Sync again."))
+                    failed++
+                    continue
+                }
+                val start = fitStartUtc(data) ?: r.startUtc
+                client.upload(data, uploadName(start), start)
+            } catch (e: FitFormatException) {
+                put(r.copy(state = RideState.FAILED, message = "The ride file on the phone is damaged (${e.message}). " +
+                    "Sync again; if it still fails, delete the ride from history and sync."))
+                failed++
+                continue
+            } catch (e: Exception) {
+                put(r.copy(state = RideState.FAILED, message = "Upload failed: ${e.message ?: e.javaClass.simpleName}"))
                 failed++
                 continue
             }
-            val start = fitStartUtc(data) ?: r.startUtc
-            val res = client.upload(data, uploadName(start), start)
             val tried = r.copy(attempts = r.attempts + 1)
             when (res) {
                 is UploadResult.Uploaded -> { done(tried, res.activityId, "Uploaded"); up++ }
@@ -158,7 +192,8 @@ class RideSync(
                     break
                 }
                 is UploadResult.RetryLater -> {
-                    put(tried.copy(message = if (res.code > 0) "Will retry (HTTP ${res.code})" else "Will retry (no connection)"))
+                    val why = res.reason ?: if (res.code > 0) "HTTP ${res.code}" else "no connection"
+                    put(tried.copy(message = "Will retry ($why)"))
                     retry = true
                 }
                 is UploadResult.Failed -> { put(tried.copy(state = RideState.FAILED, message = res.message)); failed++ }

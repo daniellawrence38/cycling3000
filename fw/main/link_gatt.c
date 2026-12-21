@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "cc700/core.h"
+#include "cc700/util.h"
 #include "cc700/version.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -429,8 +430,10 @@ int hal_ble_notify(const uint8_t *data, size_t len)
 {
     int rc = -1;
     if (phone_conn != BLE_HS_CONN_HANDLE_NONE && phone_subscribed && phone_encrypted) {
-        /* Out of mbufs means the controller is still sending earlier packets: wait a little and retry. */
-        for (int tries = 0; tries < 50; tries++) {
+        /* Out of mbufs means the controller is still sending earlier packets: wait a little and retry.
+           Whole ticks: at the default 100 Hz pdMS_TO_TICKS(2) is 0, which only yields, so all the tries
+           were spent before the controller had sent anything and the packet was dropped. */
+        for (int tries = 0; tries < 20; tries++) {
             struct os_mbuf *om = ble_hs_mbuf_from_flat(data, (uint16_t)len);
             if (om) {
                 int r = ble_gatts_notify_custom(phone_conn, tx_handle, om);
@@ -441,7 +444,7 @@ int hal_ble_notify(const uint8_t *data, size_t len)
                 if (r != BLE_HS_ENOMEM)
                     break;
             }
-            vTaskDelay(pdMS_TO_TICKS(2));
+            vTaskDelay(1);
         }
     }
     if (rc != 0 && tx_fails < UINT16_MAX)
@@ -759,7 +762,7 @@ void fw_link_tick(uint32_t now_ms)
     uint16_t c = phone_conn;
     if (c == BLE_HS_CONN_HANDLE_NONE)
         return;
-    if (!phone_encrypted && now_ms - conn_ms > UNAUTH_DROP_MS) {
+    if (!phone_encrypted && cc_ms_since(now_ms, conn_ms) > UNAUTH_DROP_MS) {
         /* Someone connected and never encrypted with a passkey bond. While they hold the link the unit
            does not advertise, so the real phone could not reach it: drop them (Q43). */
         ESP_LOGW(TAG, "dropping a connection that did not encrypt within %u s", UNAUTH_DROP_MS / 1000u);
@@ -767,7 +770,7 @@ void fw_link_tick(uint32_t now_ms)
         ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
         return;
     }
-    if (phone_encrypted && !idle_params_asked && now_ms - last_rx_ms > IDLE_PARAMS_MS) {
+    if (phone_encrypted && !idle_params_asked && cc_ms_since(now_ms, last_rx_ms) > IDLE_PARAMS_MS) {
         /* Protocol 2.4: 100 to 200 ms with latency 4 while idle. The phone asks for a short interval
            again when it starts a transfer. Supervision timeout 6 s > (1 + 4) x 200 ms x 2. */
         idle_params_asked = 1;

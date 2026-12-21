@@ -18,8 +18,11 @@ typedef enum {
     CC_AL_GPSLOST,
     CC_AL_LOWBATT,
     CC_AL_COMPLETE,
+    CC_AL_SEGDONE,     /* a segment finished: its time and gap (QUESTIONS Q61) */
     CC_AL_CLIMBAHEAD,
+    CC_AL_SEGSTART,    /* one of the rider's climbs or segments started (Q61) */
     CC_AL_NEXTSTEP,
+    CC_AL_FUEL,        /* eat or drink (Q60) */
     CC_AL_LAP,         /* lowest */
 } cc_alert_id_t;
 
@@ -73,6 +76,8 @@ void cc_banner_gpslost(cc_banner_t *b);
 void cc_banner_lowbatt(cc_banner_t *b, int pct);
 void cc_banner_climbahead(cc_banner_t *b, uint32_t length_m, uint32_t ascent_m, int32_t avg_x10, uint32_t to_start_m);
 void cc_banner_storage(cc_banner_t *b);
+/* Eat and drink (Q60): at least one of drink and eat. */
+void cc_banner_fuel(cc_banner_t *b, int drink, int eat, uint32_t drink_min, uint32_t eat_kj);
 
 /* Formatting helpers shared with the UI. */
 void cc_fmt_mmss(char *out, int cap, uint32_t secs);     /* 4:00, 1:02:03 */

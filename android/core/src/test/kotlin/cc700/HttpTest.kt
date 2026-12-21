@@ -73,6 +73,16 @@ class HttpTest {
         assertTrue(r is UploadResult.Failed, "expected Failed, got $r")
     }
 
+    /** A 200 that is not a JSON array says nothing about duplicates: retry later, never upload. */
+    @Test fun nonArrayDuplicateReplyDoesNotUpload() {
+        for ((i, body) in listOf("""{"error":"x"}""", "null", "<html>maintenance</html>", "[{", "").withIndex()) {
+            srv.enqueue(MockResponse().setBody(body))
+            val r = runCatching { client().upload(fit, "x.fit", start) }
+            assertTrue(r.getOrNull() is UploadResult.RetryLater, "$body: $r")
+            assertEquals(i + 1, srv.requestCount) // the POST was never made
+        }
+    }
+
     @Test fun duplicateIsNotSentAgain() {
         srv.enqueue(MockResponse().setBody("""[{"id":"i7","start_date":"2026-10-26T07:34:10Z"}]""")) // 50 s later
         assertEquals(UploadResult.Duplicate("i7"), client().upload(fit, "x.fit", start))

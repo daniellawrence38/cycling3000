@@ -22,14 +22,28 @@ class RideSyncTest {
     private lateinit var session: UnitSession
     private lateinit var store: MemoryRideStore
     private lateinit var sync: RideSync
+    private val files = MemoryBlobStore()
+    private var http = OkHttpClient()
 
     private class FakeConnector(val unit: FakeUnit) : Connector {
         var reachable = true
+        /** The link drops when the phone sends RIDE_OPEN. */
+        var dropOnRideOpen = false
+        var rideOpens = 0
         override fun scan(timeoutMs: Long) = listOf(FoundUnit("CC700-FAKE", "fake"))
         override fun pair(unit: FoundUnit, passkey: () -> String?): LinkTransport = connect(unit.address)
         override fun connect(address: String): LinkTransport {
             if (!reachable) throw java.io.IOException("out of range")
-            return object : LinkTransport by unit { override fun close() {} }
+            return object : LinkTransport by unit {
+                override fun send(packet: ByteArray) {
+                    if (packet[1].toInt() == cc700.link.Op.RIDE_OPEN) {
+                        rideOpens++
+                        if (dropOnRideOpen) throw java.io.IOException("link lost")
+                    }
+                    unit.send(packet)
+                }
+                override fun close() {}
+            }
         }
         override fun forget(address: String) {}
     }
@@ -40,8 +54,8 @@ class RideSyncTest {
         server = MockWebServer().apply { start() }
         session = UnitSession(connector, MemoryPairingStore(PairedUnit("CC700-FAKE", "fake")), nowS = { T0 }, tzMin = { 480 })
         store = MemoryRideStore()
-        sync = RideSync(session, store, MemoryBlobStore()) {
-            key?.let { k -> IntervalsClient(OkHttpClient(), { k }, server.url("/")) }
+        sync = RideSync(session, store, files) {
+            key?.let { k -> IntervalsClient(http, { k }, server.url("/")) }
         }
     }
 
@@ -170,6 +184,143 @@ class RideSyncTest {
         val s = session.connect()
         assertEquals(LinkState.DISCONNECTED, s.state)
         assertEquals("out of range", s.error)
+    }
+
+    // ------------------------------------------------------------------ one bad ride must not block the rest
+    private fun posted() = MockResponse().setBody("""{"id":"i9"}""")
+
+    /** The bad ride comes first (rides are fetched in id order), the good one must still arrive. */
+    private fun assertOnlyFirstFailed(bad: Long) {
+        session.connect()
+        assertEquals(1, sync.fetchNew())
+        assertEquals(RideState.WAITING, state(T0).state)
+        assertEquals(RideState.FAILED, state(bad).state)
+        assertTrue(state(bad).message.startsWith("Could not fetch"), state(bad).message)
+        assertFalse(sync.hasFit(state(bad)))
+        assertTrue(session.connected)
+        assertFalse(fake.rides[bad]!!.flags and 1 != 0)
+    }
+
+    @Test fun unreadableTimeUnknownRideIsSkippedAndTriedAgain() {
+        val bad = 946684800L + 5
+        fake.rides[bad] = FakeUnit.Ride(bad, ByteArray(20), 4, 600, 5000)
+        addRide(T0)
+        assertOnlyFirstFailed(bad)
+        fake.rides[bad]!!.data = tinyFit(bad)
+        assertEquals(1, sync.fetchNew())
+        assertEquals(RideState.NEEDS_DATE, state(bad).state)
+        assertEquals("", state(bad).message)
+    }
+
+    @Test fun refusedRideOpenIsSkippedAndTriedAgain() {
+        addRide(T0 - 7200); addRide(T0)
+        fake.rides[T0 - 7200]!!.openStatus = cc700.link.Status.NOT_FOUND
+        assertOnlyFirstFailed(T0 - 7200)
+        sync.retry(T0 - 7200) // nothing on the phone to upload yet
+        assertEquals(RideState.FAILED, state(T0 - 7200).state)
+        fake.rides[T0 - 7200]!!.openStatus = cc700.link.Status.OK
+        assertEquals(1, sync.fetchNew())
+        assertEquals(RideState.WAITING, state(T0 - 7200).state)
+    }
+
+    @Test fun crcMismatchKeepsTheLinkAndIsSkipped() {
+        addRide(T0 - 7200); addRide(T0)
+        fake.rides[T0 - 7200]!!.badCrc = true
+        assertOnlyFirstFailed(T0 - 7200)
+        fake.rides[T0 - 7200]!!.badCrc = false
+        assertEquals(1, sync.fetchNew())
+        assertEquals(RideState.WAITING, state(T0 - 7200).state)
+    }
+
+    @Test fun fetchFitReplacesAFailedRecord() {
+        addRide(T0)
+        fake.rides[T0]!!.badCrc = true
+        session.connect(); sync.fetchNew()
+        assertEquals(RideState.FAILED, state(T0).state)
+        fake.rides[T0]!!.badCrc = false
+        sync.fetchFit(state(T0))
+        assertEquals(RideState.WAITING, state(T0).state)
+        assertEquals("", state(T0).message)
+    }
+
+    @Test fun aDroppedLinkStopsTheFetch() {
+        addRide(T0); addRide(T0 + 7200)
+        session.connect()
+        connector.dropOnRideOpen = true
+        assertTrue(runCatching { sync.fetchNew() }.isFailure)
+        assertEquals(1, connector.rideOpens)
+        assertFalse(session.connected)
+        assertTrue(sync.rides.value.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ one bad upload must not block the rest
+    private fun assertSecondUploaded() {
+        server.enqueue(empty()); server.enqueue(posted())
+        val p = sync.uploadPending()
+        assertEquals(1, p.failed)
+        assertEquals(1, p.uploaded)
+        assertEquals(RideState.FAILED, state(T0).state)
+        assertEquals(RideState.UPLOADED, state(T0 + 7200).state)
+    }
+
+    @Test fun emptyStoredFileFailsOnlyThatRide() {
+        addRide(T0); addRide(T0 + 7200)
+        session.connect(); sync.fetchNew()
+        files.write(state(T0).fileName, ByteArray(0))
+        assertSecondUploaded()
+        assertTrue(state(T0).message.contains("damaged"), state(T0).message)
+    }
+
+    @Test fun unexpectedClientExceptionFailsOnlyThatRide() {
+        addRide(T0); addRide(T0 + 7200)
+        session.connect(); sync.fetchNew()
+        var first = true
+        http = OkHttpClient.Builder().addInterceptor { chain ->
+            if (first) { first = false; throw IllegalStateException("boom") }
+            chain.proceed(chain.request())
+        }.build()
+        assertSecondUploaded()
+        assertTrue(state(T0).message.contains("boom"), state(T0).message)
+    }
+
+    @Test fun unreadableDuplicateCheckReplyWaitsAndSaysWhy() {
+        addRide(T0)
+        session.connect(); sync.fetchNew()
+        server.enqueue(MockResponse().setBody("<html>maintenance</html>"))
+        assertTrue(sync.uploadPending().retryLater)
+        assertEquals(1, server.requestCount)
+        assertEquals(RideState.WAITING, state(T0).state)
+        assertTrue(state(T0).message.contains("duplicate check"), state(T0).message)
+    }
+
+    // ------------------------------------------------------------------ damaged files on the phone
+    @Test fun shortStoredFileIsFetchedAgain() {
+        addRide(T0)
+        session.connect(); sync.fetchNew()
+        files.write(state(T0).fileName, ByteArray(0))
+        assertEquals(1, sync.fetchNew())
+        assertEquals(state(T0).sizeBytes, files.read(state(T0).fileName)!!.size.toLong())
+        assertEquals(0, sync.fetchNew())
+    }
+
+    @Test fun refetchingADatedRideKeepsItsDate() {
+        val provisional = 946684800L + 1234
+        addRide(provisional, flags = 4)
+        session.connect(); sync.fetchNew()
+        sync.setStart(provisional, T0)
+        files.write(state(provisional).fileName, ByteArray(3))
+        assertEquals(1, sync.fetchNew())
+        assertEquals(RideState.WAITING, state(provisional).state)
+        assertEquals(T0, fitStartUtc(sync.uploadBytes(state(provisional))!!))
+    }
+
+    @Test fun uploadedRideIsNotFetchedAgain() {
+        addRide(T0)
+        session.connect(); sync.fetchNew()
+        server.enqueue(empty()); server.enqueue(posted())
+        sync.uploadPending()
+        files.write(state(T0).fileName, ByteArray(0))
+        assertEquals(0, sync.fetchNew())
     }
 
     companion object {

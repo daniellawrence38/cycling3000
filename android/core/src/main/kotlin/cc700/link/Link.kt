@@ -13,6 +13,7 @@ object Status {
 
 object Op {
     const val HELLO = 0x01; const val FTP_GET = 0x02; const val FTP_SET = 0x03; const val TIME_SET = 0x04
+    const val CAPS_GET = 0x05; const val WIND_SET = 0x06
     const val OBJ_LIST = 0x10; const val PUT_BEGIN = 0x11; const val PUT_DATA = 0x12; const val PUT_END = 0x13
     const val OBJ_DELETE = 0x14
     const val RIDE_LIST = 0x20; const val RIDE_OPEN = 0x21; const val RIDE_READ = 0x22; const val RIDE_MARK = 0x23
@@ -76,6 +77,11 @@ interface LinkTransport : AutoCloseable {
 class LinkException(msg: String, val status: Int = -1) : Exception(msg)
 
 data class Hello(val proto: Int, val fw: String, val battery: Int, val state: Int, val workoutFree: Int, val routeFree: Int)
+/** CAPS_GET (docs/PROTOCOL-EXT.md). A unit too old to know it has no [Caps] at all. */
+data class Caps(val bits: Int, val segMax: Int, val segFree: Int) {
+    val segments get() = bits and 1 != 0
+    val wind get() = bits and 2 != 0
+}
 data class ObjInfo(val kind: Int, val id: ByteArray, val size: Long, val name: String, val a: Long, val b: Int, val c: Int)
 data class RideInfo(val rideId: Long, val size: Long, val flags: Int, val durationS: Long, val distanceM: Long) {
     val uploaded get() = flags and 1 != 0
@@ -146,12 +152,23 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
     fun ftpSet(w: Int): Int = request(Op.FTP_SET, ByteBuf().u16(w).toByteArray()).first
     fun timeSet(unix: Long, tzMin: Int): Int = request(Op.TIME_SET, ByteBuf().u32(unix).u16(tzMin and 0xFFFF).toByteArray()).first
 
+    /** Null from an older unit (BAD_OPCODE) or for any answer that cannot be used: no extensions. */
+    fun capsGet(): Caps? {
+        val (st, p) = request(Op.CAPS_GET)
+        if (st != Status.OK || p.size < 4) return null
+        val r = ByteReader(p) /* trailing bytes are ignored */
+        return Caps(r.u16(), r.u8(), r.u8())
+    }
+
+    fun windSet(payload: ByteArray): Int = request(Op.WIND_SET, payload).first
+
     fun objList(kind: Int): List<ObjInfo> {
         val r = ByteReader(ok(request(Op.OBJ_LIST, byteArrayOf(kind.toByte())), "OBJ_LIST"))
         val n = r.u8()
         return (0 until n).map {
             val id = r.bytes(8); val size = r.u32(); val name = String(r.bytes(r.u8()), Charsets.US_ASCII)
             if (kind == 1) ObjInfo(kind, id, size, name, r.u32(), r.u8(), 0)
+            else if (kind == 3) ObjInfo(kind, id, size, name, r.u32(), r.u16(), r.u16()) /* length, ascent, best */
             else ObjInfo(kind, id, size, name, r.u32(), r.u16(), r.u8())
         }
     }
@@ -179,12 +196,15 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
 
     fun delete(kind: Int, id: ByteArray): Int = request(Op.OBJ_DELETE, byteArrayOf(kind.toByte()) + id).first
 
-    fun rideList(): List<RideInfo> {
-        val r = ByteReader(ok(request(Op.RIDE_LIST), "RIDE_LIST"))
+    fun rideList(): List<RideInfo> = rideListOf(ok(request(Op.RIDE_LIST), "RIDE_LIST"))
+
+    private fun rideListOf(payload: ByteArray): List<RideInfo> {
+        val r = ByteReader(payload)
         return (0 until r.u8()).map { RideInfo(r.u32(), r.u32(), r.u8(), r.u32(), r.u32()) }
     }
 
-    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN. Caps read chunks at 960 B so the
+    /** Reads a ride and checks its size and CRC-32 against RIDE_OPEN; a mismatch throws with status
+     * BAD_CRC, so it is not taken for a lost link. Caps read chunks at 960 B so the
      * unit's NimBLE mbuf pool is not overrun by a 17-packet burst, and halves + retries on timeout. */
     fun rideFetch(rideId: Long, progress: (Long, Long) -> Unit = { _, _ -> }): ByteArray {
         val r = ByteReader(ok(request(Op.RIDE_OPEN, ByteBuf().u32(rideId).toByteArray(), 10000), "RIDE_OPEN"))
@@ -217,8 +237,8 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
             progress(out.size.toLong(), size)
         }
         val data = out.toByteArray()
-        if (data.size.toLong() != size) throw LinkException("ride ${rideId}: ${data.size} of $size bytes")
-        if (crc32(data) != crc) throw LinkException("ride ${rideId}: CRC mismatch")
+        if (data.size.toLong() != size) throw LinkException("ride ${rideId}: ${data.size} of $size bytes", Status.BAD_CRC)
+        if (crc32(data) != crc) throw LinkException("ride ${rideId}: CRC mismatch", Status.BAD_CRC)
         return data
     }
 
@@ -227,13 +247,20 @@ class LinkClient(private val t: LinkTransport, private val clock: () -> Long = S
 
     fun rideDelete(rideId: Long): Int = request(Op.RIDE_DELETE, ByteBuf().u32(rideId).toByteArray()).first
 
-    /** The connect sequence (protocol 5): HELLO, FTP_GET, TIME_SET, both lists, RIDE_LIST. */
-    data class Mirror(val hello: Hello, val ftp: Int, val workouts: List<ObjInfo>, val routes: List<ObjInfo>, val rides: List<RideInfo>)
+    /** The connect sequence (protocol 5): HELLO, FTP_GET, TIME_SET, both lists, RIDE_LIST, then
+     * CAPS_GET for the extensions. */
+    data class Mirror(val hello: Hello, val ftp: Int, val workouts: List<ObjInfo>, val routes: List<ObjInfo>,
+                      val rides: List<RideInfo>, val caps: Caps?)
 
     fun connect(unixNow: Long, tzMin: Int): Mirror {
         val h = hello()
         val ftp = ftpGet()
         timeSet(unixNow, tzMin)
-        return Mirror(h, ftp, objList(1), objList(2), rideList())
+        val workouts = objList(1)
+        val routes = objList(2)
+        /* A recording unit refuses RIDE_LIST; that must not stop the phone connecting (the wind goes mid-ride). */
+        val (st, p) = request(Op.RIDE_LIST)
+        val rides = if (st == Status.BUSY) emptyList() else rideListOf(ok(st to p, "RIDE_LIST"))
+        return Mirror(h, ftp, workouts, routes, rides, capsGet())
     }
 }

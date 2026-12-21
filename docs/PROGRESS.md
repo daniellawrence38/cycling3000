@@ -1314,3 +1314,66 @@ from the unit.
    Volt's floor was about −3 % on the bench).
 2. Load a workout and ride a few steps: ERG should follow each step.
 3. If anything fails, `fw_sensors_status_log` lines (tag `sensors`) in the serial log say where.
+
+## Review fixes: ride safety, confirm buttons, sync · 21 December 2026
+
+Daniel asked for a review of the project, then for its bugs to be fixed. No new features.
+
+**What changed.**
+- **Discard ride? discarded on KEEP.** A tap on the KEEP RIDE button sent DISCARD (the header's back button is
+  first in the focus order), and a tap on the footer's KEEP activated whichever button had the focus. Both
+  now keep the ride. The same footer tap on Forget sensor and Forget phone is fixed too.
+- **Saving and recovery.** A power cut at any step leaves the ride recoverable, once, with its true times.
+  A disk error no longer stops the recording (the file is opened again), a finish the disk refuses is
+  retried, and a `.fit.rec` stranded by earlier firmware is recovered at boot.
+- **Timing.** A stalled loop no longer adds 49 days or raises false lost alerts; fixes that arrive near the
+  second boundary keep their distance and position.
+- **Values.** Gradient uses the distance really covered (E10). A heart rate of 0 is no reading.
+- **UI.** Held steppers repeat (Q23). The Phone screen counts the rides waiting; LAST SYNC shows `--`,
+  because the unit records no sync time.
+- **App.** One bad ride no longer stops the others being fetched or uploaded; a reply that is not a list no
+  longer counts as "no duplicate"; ride files are synced before they are renamed; a shared file is not
+  imported again on rotation.
+- **Firmware.** BLE notify retries wait a whole tick (the 2 ms delay was 0 ticks at 100 Hz).
+
+**Tests added.** `test_ride_safety` (the power cut at every disk operation of a finish and again at every one
+of the recovery after it, sticky disk errors, read errors, stalls, jitter), `ui_input` (confirm buttons, held
+steppers, Phone screen), and cases in `RideSyncTest` and `HttpTest`. Each failed before its fix.
+
+**Builds.** The firmware app builds for the ESP32-S3 with ESP-IDF v5.5.6 and LVGL 9.6.0 and prints no compiler
+warnings (`cc700.bin` 1,418,752 bytes). It was built with cmake and ninja in a scratch copy, not through
+`make fw-build`, and `fw/probe` was not built. `:app:assembleDebug` and `:app:compileDebugAndroidTestKotlin`
+are clean.
+
+**Not verified.** Nothing here has run on the unit or on a phone; the instrumented Android tests were
+compiled but not run.
+
+## Ride load, beeps, reminders, segments, headwind · 21 December 2026
+
+Daniel chose five features from a survey of current bike computers (Q58 to Q62, each with the choices made for him).
+
+**What exists.**
+- **Core:** `load.c` (NP, TSS, kJ), `score.c` (workout score), `fuel.c` (eat and drink), `segment.c` (CG1 and the live
+  matcher), `wind.c`, and a beep queue in `core.c`. NP, kJ, FTP and score use spare bytes of the ride's `.meta`; FIT
+  files are unchanged. A third settings pair, `config/alerts.a/.b`, holds the beeps and reminders.
+- **Link:** CAPS_GET, WIND_SET and object kind 3, in `docs/PROTOCOL-EXT.md`. A unit without them is left alone.
+- **UI:** a second summary page, three Settings rows, segments on the Climb page, the wind arrow in the status bar.
+- **App:** climbs found in rides, laps saved as segments, best times, their sync, the forecast, and a "Climbs and
+  segments" screen under Routes. The app can now also connect while the unit records.
+- **Tools:** `tools/segments/segref.py`, a third matcher written from the document, makes the fixtures that the C and
+  Kotlin tests share. It showed that a lap out and back on one road matched nothing under the first version of the
+  rules, and that the gates missed starts at climbing speed; both rules were changed before release.
+
+**Verified.** Host tests 36 of 36 plain and 33 of 33 under ASan and UBSan, layout lint 97 scenarios, 31 tool tests, the
+reference vectors, and 151 JVM tests. `SimunitSegmentFlowTest` runs the whole loop against the real core: a ride is
+recorded and fetched, the app times a segment in it, the unit takes it, rides it again and announces the same time.
+The firmware app builds for the ESP32-S3 without warnings (1,437,280 bytes; cmake and ninja in a scratch copy, not
+`make fw-build`), and `:app:assembleDebug` is clean.
+
+**Not verified.** Nothing has run on the unit or a phone. The live Open-Meteo service cannot be reached from here.
+
+**Daniel's checks:**
+1. Settings on the unit: change Alert sounds, Drink reminder and Eat reminder, restart, and see that they held.
+2. Set Drink reminder to 10 min and ride: one banner and two beeps at 10:00. Say if the tone is too loud or too soft.
+3. Sync the app, open Routes, Climbs and segments: known hills should be there. Ride one and compare the times.
+4. With the phone connected outside, the wind arrow should appear once moving. Compare it with a weather app.

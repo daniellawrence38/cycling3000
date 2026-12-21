@@ -813,6 +813,83 @@ Default used: as built. Not verified on hardware: never run against the Volt fro
 Why it matters: new BLE central behaviour, a fourth connection, and a ride page outside the mockups.
 Answer:
 
+### Q58 · workout score and ride load (Daniel's request) · open
+Question: On 21 December 2026 Daniel chose five features from a survey of current bike computers: a workout
+score with normalised power, TSS and kJ; beeps for alerts; eat and drink reminders; his own climbs and
+segments; and a headwind field. They are outside spec 0.5 and START-HERE rule 4; his request authorises them.
+This entry and Q59 to Q62 record what was built and the choices he did not make.
+- **Score, 0 to 100.** For every second of the workout the 3 s power earns full credit inside the step's
+  range, falling to none 15 % of the target outside it. Steps under 60 s are judged on their average power,
+  because the 3 s average cannot settle in them. The first 5 s of longer steps do not count (spec 7.6).
+  Warm-up, recovery and other steps below Z3 count a quarter as much as the work. Steps not ridden earn
+  nothing, so stopping halfway scores about half. No score if under half the ridden time had power.
+- **Load.** Normalised power is the usual 30 s rolling average to the fourth power, from the recorded 1 s
+  power; seconds without power are skipped. TSS uses the FTP when the ride was saved. kJ is the power sum.
+- **Where.** A second page on the ride summary, reached with the power button or a tap. The FIT file is
+  unchanged, because Intervals.icu works these out itself.
+- A ride recovered after a power cut has NP, TSS and kJ but no score.
+- On the summary, a short press of the power button now turns the page. Before, right after a ride it
+  blanked the screen (the screen-off timer still does), and from History it did nothing.
+- Smaller choices: a step's weight comes from its target half way through it (ramps too); a short step
+  still in progress is not in the live score; a ride shorter than 30 s of power has no NP or TSS. TSS
+  is shown as a whole number.
+Options: as built; change any point.
+Default used: as built. The numbers are named constants in `provisional.h`.
+Answer:
+
+### Q59 · alert beeps (Daniel's request) · open
+Question: Alerts were visual only (spec 10.2). Daniel approved using the bell's buzzer frame (Q51) for them.
+- One beep: a turn 100 m away, a new workout step, workout complete, climb ahead, a segment starting or
+  finished. Two: eat or drink. Three: power meter lost, GPS lost, low battery, storage error.
+- Beeps are at least 0.5 s apart and use the bell's tone. A lap and the "next step" banner are silent.
+- Settings has an "Alert sounds" row, on by default. The bell works either way.
+Options: as built; a different tone from the bell, picked with `make fw-tonefind`; more or fewer alerts.
+Default used: as built. Only the frame approved in Q51 is sent.
+Answer:
+
+### Q60 · eat and drink reminders (Daniel's request) · open
+Question: When to remind, given that riding time says little about food and power says little about water.
+- **Drink** every 15 minutes of riding (Off, 10, 15, 20, 30). **Eat** every 300 kJ (Off, 200 to 500 by 100):
+  at the wheel 1 kJ is close to 1 kcal burned. A second without power counts as 60 % of FTP, so it still
+  works without a power meter.
+- Both count the ride timer, so not while paused. If both are due at once they share one banner. A
+  reminder waits for other banners to clear rather than being dropped.
+- No temperature adjustment. The only temperature on the unit is inside the case, in the sun.
+- A reminder option changed during a ride counts again from that moment. A banner replaced by a more
+  urgent alert while it is up is not shown again.
+Options: as built; reminders off by default; grams of carbohydrate instead of kJ.
+Default used: as built, on.
+Answer:
+
+### Q61 · the rider's own climbs and segments (Daniel's request) · open
+Question: Climbs without a loaded route, and a gap to his best time, without a map or Strava.
+- The phone finds climbs in his past rides (barometric altitude, the same detection as routes) and he can
+  save any lap as a segment. The unit holds up to 40. Formats and matching rules: `docs/PROTOCOL-EXT.md`.
+- The unit announces a climb when it starts, not before: without a route it cannot know he will turn on to
+  it. Reviewers of other units complain about exactly those false alarms.
+- While one is active the Climb page shows it instead of the route's climb, with the gap to his best.
+- Climbs come only from rides with barometric altitude; a ride recovered after a power cut finds none but still
+  counts against the ones known. The unit's set is made equal to the phone's, so a phone with the app newly
+  installed empties the unit at its first sync.
+- A better time ridden is kept in the unit's memory until the phone sends it back; a restart before that shows the
+  old best again. The ride itself is not affected.
+Options: as built; announce ahead as well.
+Default used: as built.
+Answer:
+
+### Q62 · headwind (Daniel's request) · open
+Question: The unit has no wind sensor, so the wind is a forecast.
+- The phone fetches hourly wind from Open-Meteo (free, no key) for its position rounded to about 1 km, and
+  sends 24 hours to the unit. It works with the phone off afterwards. A switch in the app turns it off.
+- The unit shows the part of the wind along the direction of travel: an arrow and km/h. Forecast wind is at
+  10 m, so what he feels at bar height will be less; the number is not scaled.
+- It sits in the status bar of every ride page. A larger one on the map was tried and taken out: it covered the
+  road ahead after a right turn.
+- Android gives an app in the background no position, so the last one used stands in.
+Options: as built; scale to rider height; another weather service.
+Default used: as built. Unverified: the live service, which this environment cannot reach.
+Answer:
+
 ## Document errors
 
 ### E5 · brief 5.6 (finish sequence)
@@ -835,3 +912,7 @@ Reading used: accept either name: `Pixel Value`, or any key ending in `.Pixel Va
 ### E9 · Intervals.icu API (activity list start-time field)
 Problem: `IntervalsClient.findDuplicate` reads each listed activity's `start_date`, the name the API documentation gives. Community examples of `GET /api/v1/athlete/0/activities` show `start_date_local` as well, and at least one reported response carried only the local one. The old code skipped any entry without `start_date`, so a list using the other name made the function return null — "no duplicate" — and the ride uploaded a second time with nothing to show anything had gone wrong. `Instant.parse` also rejects a zone-less local time, with the same silent result. This is the same shape of fault as E8: a documented field name that the live service does not use, confirmed by a mock that encoded the same assumption. Found by reading the public documentation; no key was used and no live call was made (rule 2).
 Reading used: accept `start_date` or `start_date_local`, but compare only a value that parses as an exact instant. A zone-less local time is skipped rather than assumed to be UTC: converting it needs the athlete's time zone, and guessing one would either invent duplicates or miss real ones. If the list returns entries but none give a comparable start time, `UnreadableActivityList` is raised and the upload reports `Failed`, which the rider sees and can retry, instead of silently uploading again. Three tests in `HttpTest` pin the behaviour. This lowers the risk but does not close it: which field the endpoint really returns is still unconfirmed, so the first live upload remains the check, and the existing checklist item stands.
+
+### E10 · brief 5.3 (gradient over a fixed 50 m)
+Problem: brief 5.3 divides the altitude change between the newest ring entry and the one five before it by a fixed 50 m, which assumes the entries are 10 m apart. The core adds at most one entry a second, so above 10 m/s (36 km/h) they are further apart and the slope is overstated: a true 5 % reads 7.5 % at 54 km/h. Below that the spacing is only near 10 m, so readings were off by up to a few tenths.
+Reading used: divide by the distance actually covered between the two entries, which the ring already stored. At exactly 10 m spacing the result is the brief's. `test_gradient_at_speed` pins 5 % from 2 to 20 m/s.

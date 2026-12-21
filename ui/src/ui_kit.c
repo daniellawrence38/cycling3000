@@ -122,6 +122,66 @@ lv_obj_t *ui_ride_caps(lv_obj_t *p, int x, int y, int w, lv_text_align_t al, con
     return ui_text(p, x, y, w, UI_RIDE_LABEL_LH, &UI_RIDE_LABEL_FONT, UI_RIDE_LABEL_COLOR, al, 1, s);
 }
 
+/* ------------------------------------------------------------------ headwind (QUESTIONS Q62) */
+/* An arrow in the direction the wind blows, travel being up: step is eighths of a turn clockwise. */
+static void arrow_draw(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    int size = lv_area_get_width(&a);
+    int step = (int)(uintptr_t)lv_obj_get_user_data(o) & 7;
+    uint32_t color = lv_color_to_u32(lv_obj_get_style_text_color(o, 0)) & 0xFFFFFFu;
+    static const float SIN[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
+    float s = SIN[step], c = SIN[(step + 2) & 7], h = (float)size / 2.0f;
+    float cx = (float)a.x1 + h, cy = (float)a.y1 + h;
+    /* tip, the head's corners, the head's middle and the tail, pointing up, in half sizes */
+    static const float P[5][2] = {{0, -0.95f}, {0.68f, -0.1f}, {-0.68f, -0.1f}, {0, -0.15f}, {0, 0.9f}};
+    lv_point_precise_t q[5];
+    for (int i = 0; i < 5; i++) {
+        q[i].x = cx + (P[i][0] * c - P[i][1] * s) * h;
+        q[i].y = cy + (P[i][0] * s + P[i][1] * c) * h;
+    }
+    lv_draw_triangle_dsc_t td;
+    lv_draw_triangle_dsc_init(&td);
+    td.color = lv_color_hex(color);
+    td.p[0] = q[0]; td.p[1] = q[1]; td.p[2] = q[2];
+    lv_draw_triangle(layer, &td);
+    lv_draw_line_dsc_t ld;
+    lv_draw_line_dsc_init(&ld);
+    ld.color = lv_color_hex(color);
+    ld.width = size >= 20 ? 5 : 3;
+    ld.round_end = 1;
+    ld.p1 = q[3];
+    ld.p2 = q[4];
+    lv_draw_line(layer, &ld);
+}
+
+/* Orange against the rider, green behind, from 5 km/h either way; the arrow says it without colour. */
+uint32_t ui_wind_color(int32_t head_x10)
+{
+    return head_x10 >= 50 ? C_ORANGE : head_x10 <= -50 ? C_GREEN : C_STATUS;
+}
+
+void ui_wind_arrow(lv_obj_t *p, int x, int y, int size, int rel_deg, uint32_t color)
+{
+    lv_obj_t *o = bare(p);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, size, size);
+    lv_obj_set_style_text_color(o, lv_color_hex(color), 0);
+    /* rel_deg is where it comes from: it blows the other way */
+    lv_obj_set_user_data(o, (void *)(uintptr_t)(((rel_deg + 180) % 360 * 2 + 45) / 90 % 8));
+    lv_obj_add_event_cb(o, arrow_draw, LV_EVENT_DRAW_MAIN, NULL);
+}
+
+/* 0.1 km/h to whole km/h or mph, without its sign */
+int ui_wind_value(int32_t x10, int miles)
+{
+    int32_t a = x10 < 0 ? -x10 : x10;
+    return (int)(miles ? (a * 100 + 804) / 1609 : (a + 5) / 10);
+}
+
 /* ------------------------------------------------------------------ status bar (22 px) */
 void ui_status(lv_obj_t *r, const ui_model_t *m)
 {
@@ -132,6 +192,14 @@ void ui_status(lv_obj_t *r, const ui_model_t *m)
     if (v->power_state == CC_SENS_OK) { ui_icon(r, &ic_bolt_13, x, 5, C_STATUS); x += 22; }
     if (v->hr_state == CC_SENS_OK) { ui_icon(r, &ic_heart_13, x, 5, C_STATUS); x += 22; }
     if (v->phone_connected) { ui_icon(r, &ic_phone_13, x, 5, C_STATUS); }
+    /* The headwind, between the phone icon and the clock, on a ride only */
+    if (v->wind.rel_ok && (v->state == CC_RS_RECORDING || v->state == CC_RS_PAUSED)) {
+        uint32_t c = ui_wind_color(v->wind.head_x10);
+        char w[8];
+        snprintf(w, sizeof w, "%d", ui_wind_value(v->wind.head_x10, v->settings.units == CC_UNITS_MI));
+        ui_wind_arrow(r, 101, 3, 16, v->wind.rel_deg, c);
+        ui_text(r, 120, 0, 0, 22, &font_b700_13, c, LV_TEXT_ALIGN_LEFT, 0, w);
+    }
     char pct[8], clk[8];
     /* No reading yet (or a stale one) is "--%", not 0 %: on the unit the nRF's battery message has
        been seen arriving with USB in only, so an empty-looking battery on the road would be false. */

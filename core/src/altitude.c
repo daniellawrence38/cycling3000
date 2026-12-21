@@ -91,7 +91,10 @@ void cc_alt_second(cc_alt_t *a, int recording, uint32_t dist_cm, uint32_t speed_
         a->next_dist_cm = (dist_cm / 1000u) * 1000u + 1000u;
         if (a->ring_n >= 6) {
             int old = (a->ring_head - 5 + CC_GRAD_RING) % CC_GRAD_RING;
-            float g = (a->ring_alt[a->ring_head] - a->ring_alt[old]) / 50.0f * 100.0f;
+            /* Over the distance really covered: above 10 m/s the entries are more than 10 m apart
+               (one a second), so brief 5.3's fixed 50 m would overstate the slope (E10). */
+            float run_m = (float)(a->ring_dist[a->ring_head] - a->ring_dist[old]) / 100.0f;
+            float g = (a->ring_alt[a->ring_head] - a->ring_alt[old]) / run_m * 100.0f;
             if (g > 40.0f) g = 40.0f;
             if (g < -40.0f) g = -40.0f;
             a->grad_x10 = (int32_t)lroundf(g * 10.0f);

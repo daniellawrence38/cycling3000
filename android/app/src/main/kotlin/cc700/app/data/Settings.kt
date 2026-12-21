@@ -53,6 +53,8 @@ data class AppSettings(
     val planRouter: RouterChoice = RouterChoice.BROUTER,
     /** The OpenRouter model for "Ask AI" route planning. */
     val assistModel: String = AssistPlanner.DEFAULT_MODEL,
+    /** Send the unit a wind forecast, which sends an approximate position to Open-Meteo. */
+    val windForecast: Boolean = true,
 )
 
 /** Settings in DataStore. The API key is not here: it is in [KeyStore]. */
@@ -75,6 +77,7 @@ class SettingsRepo(private val ctx: Context, scope: CoroutineScope) : PairingSto
         val planSpeed = doublePreferencesKey("plan_speed_kmh")
         val assistModel = stringPreferencesKey("assist_model")
         val planRouter = stringPreferencesKey("plan_router")
+        val windForecast = booleanPreferencesKey("wind_forecast")
     }
 
     private fun read(p: Preferences): AppSettings {
@@ -95,6 +98,7 @@ class SettingsRepo(private val ctx: Context, scope: CoroutineScope) : PairingSto
             planSpeedKmh = p[K.planSpeed],
             assistModel = p[K.assistModel]?.takeIf { it.isNotBlank() } ?: d.assistModel,
             planRouter = p[K.planRouter]?.let { runCatching { RouterChoice.valueOf(it) }.getOrNull() } ?: d.planRouter,
+            windForecast = p[K.windForecast] ?: d.windForecast,
         )
     }
 
@@ -119,6 +123,7 @@ class SettingsRepo(private val ctx: Context, scope: CoroutineScope) : PairingSto
             if (speed == null) p.remove(K.planSpeed) else p[K.planSpeed] = speed
             p[K.assistModel] = s.assistModel
             p[K.planRouter] = s.planRouter.name
+            p[K.windForecast] = s.windForecast
         }
     }
 

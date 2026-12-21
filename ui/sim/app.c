@@ -222,7 +222,7 @@ int app_walk(const char *dir, int perf)
     ui_app_touch(0, 120, 180);
     ui_app_post_touch();
     step();
-    expect(m->scroll == 1, "touch drag scrolls Settings down to Firmware");
+    expect(m->scroll == 1, "touch drag scrolls Settings down one row");
     ui_app_touch(1, 120, 140);
     ui_app_touch(1, 120, 180);
     ui_app_touch(0, 120, 180);

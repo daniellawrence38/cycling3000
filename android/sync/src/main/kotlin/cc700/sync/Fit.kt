@@ -31,7 +31,7 @@ fun fitCrc16(b: ByteArray, off: Int = 0, len: Int = b.size - off, init: Int = 0)
     return crc
 }
 
-private class Def(val global: Int, val nums: IntArray, val sizes: IntArray, val devBytes: Int) {
+internal class Def(val global: Int, val nums: IntArray, val sizes: IntArray, val devBytes: Int) {
     val total = sizes.sum() + devBytes
 }
 
@@ -45,7 +45,7 @@ private fun dataEnd(b: ByteArray): Int {
     return end.toInt()
 }
 
-private fun walkMessages(b: ByteArray, visit: (global: Int, def: Def, dataOff: Int) -> Unit) {
+internal fun walkMessages(b: ByteArray, visit: (global: Int, def: Def, dataOff: Int) -> Unit) {
     val end = dataEnd(b)
     val defs = arrayOfNulls<Def>(16)
     var off = b[0].toInt() and 0xFF

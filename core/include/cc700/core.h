@@ -112,6 +112,36 @@ typedef struct {
     uint32_t saved_seq;               /* increments each time a ride is saved (EVENT_RIDE_SAVED) */
     uint32_t saved_ride_id;
     uint32_t bell_seq;                /* increments on each bell ring (QUESTIONS Q51); the host plays it */
+    uint32_t beep_seq;                /* increments on each alert beep, already spaced CC_BEEP_GAP_MS apart
+                                         (Q59); the host plays CC_ALERT_TONE once per change */
+    cc_alertcfg_t alert_cfg;          /* beeps and eat/drink options (Q59, Q60) */
+    /* Ride load so far (Q58) */
+    int np_ok; int32_t np;
+    uint32_t work_kj;
+    int score_ok; int32_t score;      /* of the workout so far, over the steps ridden so far */
+    /* The rider's own climb or segment in progress (Q61; docs/PROTOCOL-EXT.md 3) */
+    struct {
+        int count;                    /* segments on the unit */
+        int active;
+        int kind;                     /* 1 climb, 2 segment */
+        char name[41];
+        uint32_t length_m, pos_m, dist_left_m;
+        int ele_ok;
+        uint32_t ascent_m, ascent_left_m;
+        uint32_t elapsed_s;
+        int best_ok; uint32_t best_s;
+        int gap_ok; int32_t gap_s;    /* negative: ahead of the best */
+        float prof[24]; int prof_n;   /* elevations (m) evenly across it, for the profile strip */
+        float prof_pos;               /* 0..1 */
+    } seg;
+    /* Forecast wind (Q62) in 0.1 km/h. ok: a forecast covers now. rel_ok: moving with a course, so
+       head_x10 (+ against the rider, - behind) and rel_deg (where it comes from, clockwise from straight
+       ahead, 0..359) are valid. */
+    struct {
+        int ok, rel_ok;
+        int32_t speed_x10, gust_x10, head_x10;
+        int from_deg, rel_deg;
+    } wind;
     /* Heart rate over the last 5 min of this ride, one entry a second while recording or paused,
        reset at START (hrhist.h). The heart-rate graph draws it; read it with cc_hrhist_at. */
     cc_hrhist_t hr_hist;
@@ -142,6 +172,8 @@ void cc_tick(uint32_t now_ms);
 
 /* Inputs */
 void cc_on_button(uint32_t now_ms, cc_btn_t b, int down);
+/* How long b has been held down (ms), 0 if it is up: the UI repeats a held stepper from this. */
+uint32_t cc_button_held_ms(uint32_t now_ms, cc_btn_t b);
 void cc_on_power_sample(uint32_t now_ms, int32_t watts, int has_crank, uint16_t revs, uint16_t time);
 void cc_on_hr_sample(uint32_t now_ms, int32_t bpm);
 void cc_on_sensor_state(int kind, cc_sens_state_t st); /* kind 1 power, 2 heart rate, 3 trainer */
@@ -181,6 +213,7 @@ int cc_cmd_set_ftp(uint16_t ftp);                         /* stopped only; 0 on 
  * protocol has no message for it yet. */
 int cc_cmd_set_max_hr(uint16_t bpm);
 int cc_cmd_settings(const cc_settings_t *s);              /* brightness, screen off, units, auto-pause */
+int cc_cmd_alert_cfg(const cc_alertcfg_t *c);            /* any time; 0 on success, -2 out of range */
 int cc_cmd_load_workout(const uint8_t id[8]);
 int cc_cmd_load_route(const uint8_t id[8]);
 void cc_cmd_unload_workout(void);

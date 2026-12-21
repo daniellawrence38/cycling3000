@@ -7,6 +7,7 @@
 #include "cc700/zones.h"
 #include "cc700/provisional.h"
 #include "ui.h"
+#include "cc700/load.h"
 
 #define LIST_Y 58      /* first row under a 36 px header */
 #define LIST_ROWS 5
@@ -581,6 +582,8 @@ void scr_history(lv_obj_t *r, const ui_model_t *m)
 }
 
 /* ------------------------------------------------------------------ 16 Ride summary */
+static void summary_grid(lv_obj_t *r, const char *const lbl[6], char v[6][16], const char *const un[6]);
+
 void scr_summary(lv_obj_t *r, const ui_model_t *m)
 {
     char t[40];
@@ -598,6 +601,22 @@ void scr_summary(lv_obj_t *r, const ui_model_t *m)
             m->summary_uploaded ? "UPLOADED" : "WAITING FOR PHONE");
     ui_hline(r, 0, 89, 240, C_DIV);
     char v[6][16];
+    if (m->summary_page) {
+        /* Page 2, ride load and workout score (not on the board; QUESTIONS Q58) */
+        int np = s->has_np, work = s->has_power && (s->work_kj || np); /* a .meta from before Q58 has neither */
+        snprintf(v[0], 16, np ? "%u" : "--", s->np);
+        if (np && m->summary_ftp)
+            snprintf(v[1], 16, "%d", (int)((cc_tss_x10(s->np, s->timer_s, m->summary_ftp) + 5) / 10));
+        else
+            snprintf(v[1], 16, "--");
+        snprintf(v[2], 16, work ? "%u" : "--", s->work_kj);
+        snprintf(v[3], 16, m->summary_has_score ? "%u" : "--", m->summary_score);
+        snprintf(v[4], 16, s->has_power ? "%u" : "--", s->max_power);
+        snprintf(v[5], 16, s->has_hr ? "%u" : "--", s->max_hr);
+        const char *lbl2[6] = {"NORM POWER", "TSS", "WORK", "WORKOUT", "MAX POWER", "MAX HR"};
+        const char *un2[6] = {"W", "", "kJ", m->summary_has_score ? "/ 100" : "", "W", "bpm"};
+        summary_grid(r, lbl2, v, un2);
+    } else {
     ui_fmt_hms(v[0], 16, s->timer_s);
     ui_fmt_dist(v[1], 16, s->distance_m, mi);
     snprintf(v[2], 16, s->has_power ? "%u" : "--", s->avg_power);
@@ -606,6 +625,20 @@ void scr_summary(lv_obj_t *r, const ui_model_t *m)
     ui_fmt_speed(v[5], 16, s->avg_speed_mms, mi);
     const char *lbl[6] = {"TIME", "DISTANCE", "AVG POWER", "AVG HEART RATE", "ASCENT", "AVG SPEED"};
     const char *un[6] = {"", mi ? "mi" : "km", "W", "bpm", "m", mi ? "mph" : "km/h"};
+    summary_grid(r, lbl, v, un);
+    }
+    ui_footer(r, "BACK", FOOT_BACK, "DONE", FOOT_PLAIN);
+    /* two page dots, as ui_dots, level with the footer's words */
+    for (int i = 0, x = 105; i < 2; i++) {
+        int w = i == m->summary_page ? 18 : 6;
+        ui_rect(r, x, 302, w, 6, i == m->summary_page ? C_TEXT : C_DOT, 3);
+        x += w + 6;
+    }
+}
+
+/* The summary's six cells, both pages. */
+static void summary_grid(lv_obj_t *r, const char *const lbl[6], char v[6][16], const char *const un[6])
+{
     for (int i = 0; i < 6; i++) {
         int x = (i % 2) * 120, y = 90 + (i / 2) * 66;
         if (i % 2 == 0) ui_vline(r, 119, y, 66, C_DIV);
@@ -616,7 +649,6 @@ void scr_summary(lv_obj_t *r, const ui_model_t *m)
         if (*un[i])
             ui_text_base(r, x + 8 + ui_text_w(&font_c600_34, 0, v[i]) + 4, b, &font_b600_13, C_MUTED, LV_TEXT_ALIGN_LEFT, 0, un[i]);
     }
-    ui_footer(r, "BACK", FOOT_BACK, "DONE", FOOT_PLAIN);
 }
 
 /* ------------------------------------------------------------------ 18 Pause menu */
@@ -704,7 +736,8 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
     const char *hint;
     if (m->phone == UI_PHONE_CONNECTED) {
         ui_caps(r, 8, 125, 0, LV_TEXT_ALIGN_LEFT, "LAST SYNC");
-        ui_text(r, 232, 110, 0, 43, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, m->last_sync);
+        ui_text(r, 232, 110, 0, 43, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0,
+                m->last_sync[0] ? m->last_sync : "--"); /* the unit records no sync time */
         ui_hline(r, 0, 153, 240, C_DIV);
         ui_caps(r, 8, 169, 0, LV_TEXT_ALIGN_LEFT, "RIDES WAITING");
         snprintf(t, sizeof t, "%d", m->rides_waiting);
@@ -732,24 +765,30 @@ void scr_phone(lv_obj_t *r, const ui_model_t *m)
 void scr_settings(lv_obj_t *r, const ui_model_t *m)
 {
     const cc_settings_t *s = &m->v.settings;
+    const cc_alertcfg_t *a = &m->v.alert_cfg;
     static const char *bright[] = {"Auto", "25%", "50%", "75%", "100%"};
     static const char *off[] = {"Never", "30 s", "1 min", "5 min"};
-    char tz[16];
+    char tz[16], drink[12], eat[12];
     int tzm = s->tz_min;
     snprintf(tz, sizeof tz, "UTC%c%d:%02d", tzm < 0 ? '-' : '+', (tzm < 0 ? -tzm : tzm) / 60, (tzm < 0 ? -tzm : tzm) % 60);
-    const char *names[6] = {"Brightness", "Screen off", "Units", "Auto-pause", "Time zone", "Firmware"};
-    const char *subs[6] = {"", "While stopped", "Distance and speed", "Stop recording when still", "Set by the phone", ""};
-    const char *vals[6] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
-                           s->autopause ? "On" : "Off", tz, CC_FW_STRING};
+    snprintf(drink, sizeof drink, a->drink_min ? "%u min" : "Off", a->drink_min);
+    snprintf(eat, sizeof eat, a->eat_kj ? "%u kJ" : "Off", a->eat_kj);
+    enum { N = 9, N_CYCLE = 7 }; /* the first N_CYCLE rows change on a press */
+    const char *names[N] = {"Brightness", "Screen off", "Units", "Auto-pause", "Alert sounds", "Drink reminder",
+                            "Eat reminder", "Time zone", "Firmware"};
+    const char *subs[N] = {"", "While stopped", "Distance and speed", "Stop recording when still",
+                           "Beeps; the bell always works", "While riding", "By work done", "Set by the phone", ""};
+    const char *vals[N] = {bright[s->brightness % 5], off[s->screen_off % 4], s->units == CC_UNITS_MI ? "mi" : "km",
+                           s->autopause ? "On" : "Off", a->sounds ? "On" : "Off", drink, eat, tz, CC_FW_STRING};
     ui_status(r, m);
     ui_header36(r, 22, "Settings", "");
-    int sc = clampi(m->scroll, 0, 6 - LIST_ROWS);
-    for (int i = sc; i < 6 && i < sc + LIST_ROWS; i++) {
+    int sc = clampi(m->scroll, 0, N - LIST_ROWS);
+    for (int i = sc; i < N && i < sc + LIST_ROWS; i++) {
         lv_obj_t *row = ui_row46(r, LIST_Y + (i - sc) * 46, names[i], subs[i], i == m->focus, C_TEXT);
-        int cyc = i < 4;
+        int cyc = i < N_CYCLE;
         ui_text(row, cyc ? 208 : 228, 0, 0, 45, &font_b600_14, C_TEXT, LV_TEXT_ALIGN_RIGHT, 0, vals[i]);
         if (cyc) ui_icon(row, &ic_cycle_14, 214, 16, C_MUTED);
     }
-    list_thumb(r, LIST_Y, 6, sc);
+    list_thumb(r, LIST_Y, N, sc);
     ui_footer(r, "BACK", FOOT_BACK, "CHANGE", FOOT_PLAIN);
 }

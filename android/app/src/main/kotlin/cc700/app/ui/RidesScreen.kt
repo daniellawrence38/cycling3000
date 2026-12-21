@@ -270,6 +270,7 @@ fun RidesScreen(
                 onFetchFit = {
                     m.fetchRideFit(currentRecord) { fitReloadTick++ }
                 },
+                onSaveLap = { lap, name -> m.saveLap(currentRecord, lap, name) },
                 onDelete = {
                     selectedRide = null
                     deleteLocalTarget = currentRecord
@@ -370,7 +371,7 @@ private fun RideCard(
         RideState.FAILED, RideState.NEEDS_KEY -> Tok.bad
         RideState.WAITING -> Tok.route
     }
-    val title = if (r.state == RideState.NEEDS_DATE) {
+    val title = if (r.undated) {
         "Date unknown"
     } else {
         DAY.format(Instant.ofEpochSecond(r.startUtc).atZone(ZoneId.systemDefault()))
@@ -461,6 +462,9 @@ private fun RideCard(
     }
 }
 
+/** A time-unknown ride with no date entered: its start time is only the unit's placeholder. */
+private val RideRecord.undated get() = state == RideState.NEEDS_DATE || (timeUnknown && timeOffsetS == 0L)
+
 @Composable
 private fun RideDetailSheetContent(
     r: RideRecord,
@@ -472,10 +476,22 @@ private fun RideDetailSheetContent(
     onShareFit: () -> Unit,
     onOpenStrava: () -> Unit,
     onFetchFit: () -> Unit,
+    onSaveLap: (Int, String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val title = if (r.state == RideState.NEEDS_DATE) "Date unknown"
+    val title = if (r.undated) "Date unknown"
     else DAY.format(Instant.ofEpochSecond(r.startUtc).atZone(ZoneId.systemDefault()))
+
+    var segmentLap by remember(r.rideId) { mutableStateOf<Int?>(null) }
+    segmentLap?.let { lap ->
+        SegmentNameDialog(
+            title = "Save lap ${lap + 1} as segment",
+            initial = "",
+            confirmLabel = "Save",
+            onConfirm = { onSaveLap(lap, it) },
+            onDismiss = { segmentLap = null },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -659,6 +675,7 @@ private fun RideDetailSheetContent(
                     Spacer(Modifier.height(6.dp))
                     d.laps.forEachIndexed { idx, lap ->
                         FitLapRow(idx + 1, lap)
+                        TextButton(onClick = { segmentLap = idx }) { Text("Save as segment") }
                         if (idx < d.laps.lastIndex) HorizontalDivider(color = Tok.divider)
                     }
                 }
