@@ -287,6 +287,8 @@ void cc_fit_record(cc_fit_t *w, const cc_fit_record_t *r)
         return; /* dropped: totals must match the records in the file */
     acc_record(&w->session, r);
     acc_record(&w->lap, r);
+    if (r->has_power)
+        cc_load_add(&w->load, r->power);
 }
 
 static void lap_message(msg_t *m, const cc_fit_acc_t *a, uint16_t index, uint32_t ts, int trigger)
@@ -348,6 +350,11 @@ void cc_fit_summary(const cc_fit_t *w, cc_fit_summary_t *s)
     s->avg_speed_mms = s->timer_s ? (uint32_t)cc_div_half_up((int64_t)a->dist_cm * 10, s->timer_s) : 0;
     s->records = a->records;
     s->laps = w->laps;
+    int32_t np;
+    s->has_np = cc_load_np(&w->load, &np);
+    s->np = s->has_np ? (uint16_t)(np > 65535 ? 65535 : np) : 0;
+    uint32_t kj = cc_load_kj(&w->load);
+    s->work_kj = (uint16_t)(kj > 65535 ? 65535 : kj); /* 0 when there was no power */
 }
 
 int cc_fit_close_messages(cc_fit_t *w, uint32_t end_ts, int32_t ascent_override_m)
@@ -592,6 +599,8 @@ static int walk(rd_fn rd, void *ctx, uint32_t len, int stop_at_session, int32_t 
             if (p && v != 0xFFFF) { r.has_power = 1; r.power = (uint16_t)v; }
             acc_record(&out->session, &r);
             acc_record(&out->lap, &r);
+            if (r.has_power)
+                cc_load_add(&out->load, r.power);
             out->records++;
             break;
         }
@@ -820,6 +829,7 @@ static int recover(recover_mem_t *m, hal_fs_t *fs, const char *part_path, const 
     w->data_size = wk->end - 14;
     w->session = wk->session;
     w->lap = wk->lap;
+    w->load = wk->load;
     w->laps = (uint16_t)wk->laps;
     w->final_lap_written = wk->final_lap;
     uint32_t end_ts = wk->last_ts ? wk->last_ts : wk->first_ts;

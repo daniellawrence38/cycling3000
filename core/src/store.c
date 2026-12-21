@@ -37,7 +37,8 @@ static void meta_encode(const cc_ride_meta_t *m, uint8_t *b)
     cc_put_u32(b + 28, s->distance_m);
     cc_put_u16(b + 32, s->avg_power);
     cc_put_u16(b + 34, s->max_power);
-    b[36] = (uint8_t)((s->has_power ? 1 : 0) | (s->has_hr ? 2 : 0) | (s->has_cad ? 4 : 0) | (s->has_ascent ? 8 : 0));
+    b[36] = (uint8_t)((s->has_power ? 1 : 0) | (s->has_hr ? 2 : 0) | (s->has_cad ? 4 : 0) | (s->has_ascent ? 8 : 0) |
+                      (s->has_np ? 16 : 0) | (m->has_score ? 32 : 0));
     b[37] = s->avg_hr;
     b[38] = s->max_hr;
     b[39] = s->avg_cad;
@@ -45,6 +46,10 @@ static void meta_encode(const cc_ride_meta_t *m, uint8_t *b)
     cc_put_u32(b + 42, s->avg_speed_mms);
     cc_put_u32(b + 46, s->records);
     cc_put_u16(b + 50, s->laps);
+    cc_put_u16(b + 52, s->np); /* ride load and score (Q58); bytes 52..59 were zero before */
+    cc_put_u16(b + 54, s->work_kj);
+    cc_put_u16(b + 56, m->ftp);
+    b[58] = m->score;
     cc_put_u32(b + 60, cc_crc32(b, 60));
 }
 
@@ -77,6 +82,13 @@ static int meta_decode(const uint8_t *b, uint32_t len, cc_ride_meta_t *m)
     s->avg_speed_mms = cc_get_u32(b + 42);
     s->records = cc_get_u32(b + 46);
     s->laps = cc_get_u16(b + 50);
+    /* An older .meta has zeros here and in bits 4 and 5 of byte 36: all read as not known. */
+    s->has_np = (b[36] >> 4) & 1;
+    s->np = cc_get_u16(b + 52);
+    s->work_kj = cc_get_u16(b + 54);
+    m->ftp = cc_get_u16(b + 56);
+    m->has_score = (b[36] >> 5) & 1;
+    m->score = b[58];
     return 1;
 }
 
@@ -292,7 +304,7 @@ static int same_file(hal_fs_t *fs, const char *path, uint32_t size, uint32_t crc
 }
 
 static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flags, const cc_fit_summary_t *s,
-                    uint32_t crc, uint32_t size, cc_ride_meta_t *out)
+                    uint32_t crc, uint32_t size, uint16_t ftp, int score, cc_ride_meta_t *out)
 {
     cc_ride_meta_t m;
     memset(&m, 0, sizeof m);
@@ -301,6 +313,9 @@ static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flag
     m.size = size;
     m.crc32 = crc;
     m.sum = *s;
+    m.ftp = ftp;
+    m.has_score = score >= 0;
+    m.score = score >= 0 ? (uint8_t)score : 0;
     if (cc_ride_meta_write(fs, &m) != 0)
         return -1;
     char p[64];
@@ -313,7 +328,7 @@ static int complete(hal_fs_t *fs, uint32_t old_id, uint32_t new_id, uint8_t flag
 }
 
 int cc_ride_finish(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id, uint32_t end_ts, int32_t ascent_m, int have_offset,
-                   int32_t offset, cc_ride_meta_t *meta_out)
+                   int32_t offset, uint16_t ftp, int score, cc_ride_meta_t *meta_out)
 {
     if (cc_fit_close_messages(w, end_ts, ascent_m) != 0)
         return -1;
@@ -326,7 +341,8 @@ int cc_ride_finish(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id, uint32_t end_ts,
     uint32_t crc, size;
     if (cc_fit_finalise(w, correct ? offset : 0, fin, &s, &crc, &size) != 0)
         return -1;
-    return complete(fs, ride_id, new_id, have_offset ? 0 : CC_RIDE_TIME_UNKNOWN, &s, crc, size, meta_out);
+    return complete(fs, ride_id, new_id, have_offset ? 0 : CC_RIDE_TIME_UNKNOWN, &s, crc, size, ftp, score,
+                    meta_out);
 }
 
 int cc_ride_discard(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id)
@@ -352,7 +368,7 @@ static int names_cb(void *ctx, const hal_dirent_t *e)
     return 0;
 }
 
-int cc_store_boot(hal_fs_t *fs)
+int cc_store_boot(hal_fs_t *fs, uint16_t ftp)
 {
     static names_t l;
     char p[96];
@@ -412,7 +428,7 @@ int cc_store_boot(hal_fs_t *fs)
             }
             fs->remove(fs, part);
             complete(fs, ids[i], new_id, (uint8_t)(CC_RIDE_RECOVERED | (time_unknown ? CC_RIDE_TIME_UNKNOWN : 0)), &s,
-                     crc, size, NULL);
+                     crc, size, ftp, -1, NULL);
             recovered++;
         } else if (rc == 1) {
             cc_ride_path(p, sizeof p, ids[i], ".time");
@@ -453,6 +469,7 @@ int cc_store_boot(hal_fs_t *fs)
             memset(&tmp, 0, sizeof tmp);
             tmp.session = wk.session;
             tmp.laps = (uint16_t)wk.laps;
+            tmp.load = wk.load;
             cc_fit_summary_t s;
             cc_fit_summary(&tmp, &s);
             memset(&m, 0, sizeof m);
@@ -461,6 +478,7 @@ int cc_store_boot(hal_fs_t *fs)
             m.crc32 = cc_crc32(buf, (uint32_t)len);
             m.flags = fits[i] < CC_FIT_PROVISIONAL_BASE ? CC_RIDE_TIME_UNKNOWN : 0;
             m.sum = s;
+            m.ftp = ftp;
             cc_ride_meta_write(fs, &m);
         }
         free(buf);

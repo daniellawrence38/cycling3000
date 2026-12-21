@@ -47,6 +47,7 @@ static volatile uint16_t pending_mtu;
 static volatile int phone_state = -1; /* -1 nothing new, 0 disconnected, 1 connected */
 static uint32_t last_saved_seq;
 static uint32_t last_bell_seq;
+static uint32_t last_beep_seq;
 static uint32_t lib_seen; /* link_srv.lib_changes at the last list refresh */
 static int last_backlight_pct = -1;
 #define PWR_HOLD_HEAD_START_MS 1500u /* see the power-down edge in the main loop */
@@ -428,6 +429,13 @@ static void core_task(void *arg)
                 if (hal_nrf_buzzer(CC_BELL_TONE) != 0)
                     ESP_LOGW(TAG, "bell: buzzer not sent");
 #endif
+            }
+            if (v->beep_seq != last_beep_seq) {
+                /* Alert beeps (QUESTIONS Q59): the same approved frame as the bell, one per beep. The core
+                   spaces them CC_BEEP_GAP_MS apart. */
+                last_beep_seq = v->beep_seq;
+                if (hal_nrf_buzzer(CC_ALERT_TONE) != 0)
+                    ESP_LOGW(TAG, "alert: buzzer not sent");
             }
             apply_backlight();
             if (v->power_off_request && !power_off_sent) {

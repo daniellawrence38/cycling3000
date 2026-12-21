@@ -114,6 +114,18 @@ typedef struct {
     int actual_zone;          /* 0 when the 3 s power is invalid */
 } cc_wo_view_t;
 
+/* Running workout score (QUESTIONS Q58; score.c). Credit is in permille of a second, weighted. */
+typedef struct {
+    uint32_t last_t;          /* the last timer second fed */
+    uint32_t secs, secs_power;
+    uint64_t num;             /* weight x credit of the seconds scored */
+    uint32_t den;             /* weight of the seconds scored */
+    uint32_t passed;          /* weight of the scorable seconds ridden, with power or not */
+    uint64_t short_sum;       /* the short step in progress: 1 s power and its seconds */
+    uint32_t short_n;
+    int short_step;
+} cc_wo_score_t;
+
 typedef struct {
     cc_workout_t wo;
     int32_t ftp;
@@ -121,6 +133,7 @@ typedef struct {
     int cur;
     int pill_started;
     cc_pill_t pill;
+    cc_wo_score_t score;
     cc_wo_view_t view;
 } cc_wo_engine_t;
 
@@ -132,6 +145,13 @@ void cc_wo_engine_set_ftp(cc_wo_engine_t *e, int32_t ftp);
 /* Call with timer_s = 0 at START and once for each new value of the ride timer. p3_valid false means
  * the 3 s power is invalid. Returns CC_WO_EV_* bits. */
 unsigned cc_wo_engine_second(cc_wo_engine_t *e, uint32_t timer_s, int p3_valid, int32_t p3);
+
+/* The score's feed: once for each ride-timer second (timer_s >= 1), before cc_wo_engine_second for the
+ * same second. p1 is the second's recorded power, p3 the 3 s average. Ignored once complete. */
+void cc_wo_score_feed(cc_wo_engine_t *e, uint32_t timer_s, int p1_valid, int32_t p1, int p3_valid, int32_t p3);
+/* 0..100. final: steps not ridden count as zero credit; otherwise the steps ridden so far. Returns 0 if
+ * there is no score: nothing scored, or under half of the ridden seconds had power. */
+int cc_wo_score(const cc_wo_engine_t *e, int final, int32_t *score);
 
 #ifdef __cplusplus
 }

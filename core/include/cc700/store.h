@@ -41,14 +41,15 @@ void cc_ride_path(char *out, int cap, uint32_t ride_id, const char *ext);
 int cc_ride_meta_write(hal_fs_t *fs, const cc_ride_meta_t *m);
 int cc_ride_meta_read(hal_fs_t *fs, uint32_t ride_id, cc_ride_meta_t *m);
 
-/* Boot: delete objects/<id>.tmp, recover every rides/<id>.fit.part (applying its .time offset), rebuild a
+/* Boot (ftp: for the TSS of a recovered ride, Q58): delete objects/<id>.tmp, recover every rides/<id>.fit.part (applying its .time offset), rebuild a
  * missing .meta from its .fit, remove leftovers. Returns the number of rides recovered. */
-int cc_store_boot(hal_fs_t *fs);
+int cc_store_boot(hal_fs_t *fs, uint16_t ftp);
 
 /* Finishes the recording `w` for ride_id: closing messages, time offset, rename, .meta, removes .time.
- * new_id gets the final ride ID (corrected if offset != 0). Then runs retention. */
+ * new_id gets the final ride ID (corrected if offset != 0). ftp and score (-1: none) go in the .meta (Q58).
+ * Then runs retention. */
 int cc_ride_finish(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id, uint32_t end_ts, int32_t ascent_m, int have_offset,
-                   int32_t offset, cc_ride_meta_t *meta_out);
+                   int32_t offset, uint16_t ftp, int score, cc_ride_meta_t *meta_out);
 /* Stops and deletes the recording. */
 int cc_ride_discard(hal_fs_t *fs, cc_fit_t *w, uint32_t ride_id);
 

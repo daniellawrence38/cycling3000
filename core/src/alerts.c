@@ -124,6 +124,21 @@ void cc_banner_lap(cc_banner_t *b, int lap_no, uint32_t lap_s, uint32_t lap_dist
     snprintf(b->sub, sizeof b->sub, "%s \xC2\xB7 %s %s", t, d, miles ? "mi" : "km");
 }
 
+void cc_banner_fuel(cc_banner_t *b, int drink, int eat, uint32_t drink_min, uint32_t eat_kj)
+{
+    base(b, CC_AL_FUEL, CC_AL_STYLE_PANEL, 10000);
+    if (drink && eat) {
+        snprintf(b->title, sizeof b->title, "EAT AND DRINK");
+        snprintf(b->sub, sizeof b->sub, "%" PRIu32 " kJ \xC2\xB7 %" PRIu32 " min", eat_kj, drink_min);
+    } else if (drink) {
+        snprintf(b->title, sizeof b->title, "DRINK");
+        snprintf(b->sub, sizeof b->sub, "%" PRIu32 " min since the last one", drink_min);
+    } else {
+        snprintf(b->title, sizeof b->title, "EAT");
+        snprintf(b->sub, sizeof b->sub, "%" PRIu32 " kJ since the last one", eat_kj);
+    }
+}
+
 void cc_banner_complete(cc_banner_t *b, const char *workout_name)
 {
     base(b, CC_AL_COMPLETE, CC_AL_STYLE_GREEN, 10000);

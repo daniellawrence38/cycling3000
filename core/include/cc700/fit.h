@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cc700/load.h"
 #include "hal_fs.h"
 
 #ifdef __cplusplus
@@ -92,6 +93,7 @@ typedef struct {
     uint32_t file_pos;          /* bytes synced to the disk; buf holds everything after them */
     uint32_t data_size;         /* message bytes after the header (written or buffered) */
     cc_fit_acc_t session, lap;
+    cc_load_t load;             /* normalised power and work of the session (Q58); not per lap */
     uint16_t laps;
     int final_lap_written;
     int closed;                 /* the closing messages are written: a second finish only saves them */
@@ -134,6 +136,7 @@ typedef struct {
     int final_lap;              /* the last kept lap had trigger session_end */
     int timer_running;
     cc_fit_acc_t session, lap;
+    cc_load_t load;             /* of the records kept */
     uint32_t last_ts;
     uint32_t first_ts;
 } cc_fit_walk_t;

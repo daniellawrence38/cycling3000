@@ -608,7 +608,7 @@ static void test_atomic_commit_fault_at_each_write(void)
         m[0] = 0x13;
         call(m, 2);
         memfs_power_cycle(fs);
-        cc_store_boot(fs);
+        cc_store_boot(fs, 200);
         uint32_t len;
         const uint8_t *b = memfs_data(fs, "objects/1812240e1809c011.cw1", &len);
         if (b) {

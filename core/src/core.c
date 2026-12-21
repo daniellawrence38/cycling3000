@@ -3,6 +3,7 @@
 #include "cc700/core.h"
 #include "cc700/calib.h"
 #include "cc700/bell.h"
+#include "cc700/fuel.h"
 #include "cc700/trainer_ctl.h"
 
 #include <inttypes.h>
@@ -79,6 +80,15 @@ typedef struct {
     uint32_t trn_spd_mms, trn_spd_ms;
     int trn_spd_have;
     uint32_t bell_seq;
+    /* alert beeps (Q59), eat and drink (Q60) */
+    int beeps;                    /* pending */
+    int beep_have;
+    uint32_t beep_ms, beep_seq;
+    cc_fuel_t fuel;
+    uint8_t turn_beeped[(CC_RT_MAX_TURNS + 7) / 8];
+    /* for the .meta of the finished ride (Q58) */
+    uint16_t unsaved_ftp;
+    int unsaved_score;            /* -1 none */
     /* buttons */
     struct { int down; uint32_t down_ms; int fired; } btn[CC_BTN_N];
     cc_gesture_t gq[8];
@@ -109,6 +119,51 @@ static uint32_t ts_now(uint32_t now_ms)
 }
 
 static void save_settings(void) { cc_settings_save(S.fs, &S.set, &S.slots); }
+
+/* An alert beeps n times (QUESTIONS Q59). Beeps still pending are not added to: the larger count wins.
+   cc_tick sends them, CC_BEEP_GAP_MS apart. */
+static void alert_beeps(int n)
+{
+    if (S.acfg.sounds && n > S.beeps)
+        S.beeps = n;
+}
+
+static void beeps_tick(uint32_t now_ms)
+{
+    if (!S.beeps || (S.beep_have && now_ms - S.beep_ms < CC_BEEP_GAP_MS))
+        return;
+    S.beeps--;
+    S.beep_have = 1;
+    S.beep_ms = now_ms;
+    S.beep_seq++;
+}
+
+/* One beep, once for each turn, CC_TURN_BEEP_M before it. */
+static void turn_beep(void)
+{
+    cc_nav_view_t nv;
+    cc_nav_view(&S.nav, -1.0f, &nv);
+    int i = nv.turn_idx;
+    if (!nv.have_pos || nv.off_route || i < 0 || i >= CC_RT_MAX_TURNS || nv.dist_to_turn_m > CC_TURN_BEEP_M ||
+        nv.turn_type == CC_TURN_CONTINUE || nv.turn_type == CC_TURN_DEPART)
+        return;
+    if (S.turn_beeped[i / 8] & (1u << (i % 8)))
+        return;
+    S.turn_beeped[i / 8] |= (uint8_t)(1u << (i % 8));
+    alert_beeps(CC_BEEPS_INFO);
+}
+
+/* The reminder waits until no banner is showing or waiting, so it is late rather than lost. */
+static void fuel_banner(uint32_t now_ms)
+{
+    if ((!S.fuel.drink && !S.fuel.eat) || S.al.visible.id != CC_AL_NONE || S.al.queued.id != CC_AL_NONE)
+        return;
+    cc_banner_t b;
+    cc_banner_fuel(&b, S.fuel.drink, S.fuel.eat, S.acfg.drink_min, S.acfg.eat_kj);
+    cc_alerts_raise(&S.al, &b, now_ms);
+    S.fuel.drink = S.fuel.eat = 0;
+    alert_beeps(CC_BEEPS_FUEL);
+}
 
 static void push_gesture(cc_btn_t b, int hold)
 {
@@ -164,6 +219,7 @@ static void storage_check(uint32_t now_ms)
         cc_banner_t b;
         cc_banner_storage(&b);
         cc_alerts_raise(&S.al, &b, now_ms);
+        alert_beeps(CC_BEEPS_WARN);
         S.storage_alerted = 1;
     }
 }
@@ -246,7 +302,7 @@ int cc_init(hal_fs_t *fs, uint32_t now_ms)
     cc_settings_load(fs, &S.set, &S.slots);
     cc_profile_load(fs, &S.prof, &S.prof_slots);
     cc_alertcfg_load(fs, &S.acfg, &S.acfg_slots);
-    int recovered = cc_store_boot(fs);
+    int recovered = cc_store_boot(fs, S.set.ftp);
     if (!id_zero(S.set.workout_id) && load_workout(S.set.workout_id) != 0)
         memset(S.set.workout_id, 0, 8);
     if (!id_zero(S.set.route_id) && load_route(S.set.route_id) != 0)
@@ -441,6 +497,9 @@ static void reset_ride(void)
     S.gps_alerted = 0;
     S.nextstep_active = 0;
     cc_alerts_init(&S.al);
+    S.beeps = 0;
+    cc_fuel_reset(&S.fuel);
+    memset(S.turn_beeped, 0, sizeof S.turn_beeped);
     cc_hrhist_reset(&S.hrh);
     for (int i = 0; i < CC_MH_COUNT; i++) cc_mhist_reset(&S.mh[i]);
 }
@@ -451,7 +510,7 @@ static int save_ride(void)
     cc_ride_meta_t m;
     int time_known = !S.provisional || S.offset_known;
     if (cc_ride_finish(S.fs, &S.fit, S.ride_id, S.unsaved_end_ts, S.unsaved_ascent, time_known,
-                       S.provisional ? S.offset : 0, &m) != 0) {
+                       S.provisional ? S.offset : 0, S.unsaved_ftp, S.unsaved_score, &m) != 0) {
         S.unsaved = 1;
         S.storage_alerted = 1;
         return -1;
@@ -559,6 +618,7 @@ static void after_ride(void)
     if (S.rt_loaded)
         cc_nav_load(&S.nav, g_route);
     cc_alerts_init(&S.al);
+    S.beeps = 0; /* nothing pending survives the ride (Q59) */
 }
 
 static void do_finish(uint32_t now_ms, int show_summary)
@@ -567,10 +627,16 @@ static void do_finish(uint32_t now_ms, int show_summary)
     S.unsaved_end_ts = ts_now(now_ms);
     S.unsaved_ascent = S.alt.have ? (int32_t)lroundf(S.alt.ascent) : -1;
     memset(&S.summary, 0, sizeof S.summary);
+    S.unsaved_ftp = S.set.ftp;
+    int32_t score;
+    S.unsaved_score = S.wo_loaded && cc_wo_score(&S.eng, 1, &score) ? (int)score : -1;
     if (save_ride() != 0) {
         /* Show what we have. If no retry works either, the .part is recovered at the next boot. */
         S.summary.ride_id = S.ride_id;
         cc_fit_summary(&S.fit, &S.summary.sum);
+        S.summary.ftp = S.unsaved_ftp;
+        S.summary.has_score = S.unsaved_score >= 0;
+        S.summary.score = S.unsaved_score >= 0 ? (uint8_t)S.unsaved_score : 0;
     }
     after_ride();
     S.state = show_summary ? CC_RS_SUMMARY : CC_RS_READY;
@@ -698,7 +764,10 @@ int cc_cmd_alert_cfg(const cc_alertcfg_t *c)
 {
     if (!cc_alertcfg_valid(c))
         return -2;
+    cc_fuel_config(&S.fuel, &S.acfg, c);
     S.acfg = *c;
+    if (!S.acfg.sounds)
+        S.beeps = 0;
     cc_alertcfg_save(S.fs, &S.acfg, &S.acfg_slots); /* as max HR: it holds even if the save fails */
     return 0;
 }
@@ -720,6 +789,7 @@ int cc_cmd_load_route(const uint8_t id[8])
         return -1;
     if (load_route(id) != 0)
         return -2;
+    memset(S.turn_beeped, 0, sizeof S.turn_beeped);
     memcpy(S.set.route_id, id, 8);
     save_settings();
     return 0;
@@ -894,6 +964,7 @@ static void second(uint32_t now_ms)
                 cc_banner_t b;
                 cc_banner_gpslost(&b);
                 cc_alerts_raise(&S.al, &b, now_ms);
+                alert_beeps(CC_BEEPS_WARN);
                 S.gps_alerted = 1;
             }
         }
@@ -915,6 +986,7 @@ static void second(uint32_t now_ms)
     cc_alt_second(&S.alt, recording, S.dist_cm, spd_ok ? spd : 0, fix_ok, S.fix.alt_m);
 
     if (recording && S.wo_loaded) {
+        cc_wo_score_feed(&S.eng, S.timer_s, bin_ok, bin, pw3_ok, pw3);
         unsigned ev = cc_wo_engine_second(&S.eng, S.timer_s, pw3_ok, pw3);
         if (ev & CC_WO_EV_STEP_CHANGE) {
             if (S.nextstep_active) {
@@ -922,11 +994,13 @@ static void second(uint32_t now_ms)
                 S.nextstep_active = 0;
             }
             do_lap(now_ms, CC_FIT_LAP_TIME);
+            alert_beeps(CC_BEEPS_INFO);
         }
         if (ev & CC_WO_EV_COMPLETE) {
             cc_banner_t b;
             cc_banner_complete(&b, S.wo.name);
             cc_alerts_raise(&S.al, &b, now_ms);
+            alert_beeps(CC_BEEPS_INFO);
         }
         const cc_wo_view_t *w = &S.eng.view;
         if (w->nextstep_banner) {
@@ -954,7 +1028,10 @@ static void second(uint32_t now_ms)
             cc_banner_t b;
             cc_banner_climbahead(&b, c->length_m, c->ascent_m, c->avg_x10, nv.climb_to_start_m);
             cc_alerts_raise(&S.al, &b, now_ms);
+            alert_beeps(CC_BEEPS_INFO);
         }
+        if (recording)
+            turn_beep();
     }
 
     /* Alerts that depend on sensors and battery, while recording */
@@ -964,6 +1041,7 @@ static void second(uint32_t now_ms)
                 cc_banner_t b;
                 cc_banner_powerlost(&b);
                 cc_alerts_raise(&S.al, &b, now_ms);
+                alert_beeps(CC_BEEPS_WARN);
                 S.power_alerted = 1;
             }
         } else {
@@ -973,11 +1051,13 @@ static void second(uint32_t now_ms)
             cc_banner_t b;
             cc_banner_lowbatt(&b, CC_LOWBATT_2_PCT);
             cc_alerts_raise(&S.al, &b, now_ms);
+            alert_beeps(CC_BEEPS_WARN);
             S.lowbatt5 = S.lowbatt15 = 1;
         } else if (S.battery >= 0 && S.battery <= CC_LOWBATT_1_PCT && !S.lowbatt15) {
             cc_banner_t b;
             cc_banner_lowbatt(&b, CC_LOWBATT_1_PCT);
             cc_alerts_raise(&S.al, &b, now_ms);
+            alert_beeps(CC_BEEPS_WARN);
             S.lowbatt15 = 1;
         }
     }
@@ -1014,11 +1094,14 @@ static void second(uint32_t now_ms)
         cc_fit_record(&S.fit, &r);
         if (S.timer_s % 10 == 0)
             flush(now_ms);
+        cc_fuel_second(&S.fuel, &S.acfg, bin_ok, bin, S.set.ftp);
     }
     if (recording || paused)
         storage_check(now_ms);
     else if (S.unsaved && (now_ms / 1000u) % 10u == 0)
         save_ride();
+    if (recording)
+        fuel_banner(now_ms); /* after every other alert of this second */
 
     /* Auto-pause (spec 10.3): suspended without a usable fix */
     if (S.set.autopause && fix_ok && spd_ok) {
@@ -1179,6 +1262,11 @@ static void fill_view(uint32_t now_ms)
     v->saved_seq = S.saved_seq;
     v->saved_ride_id = S.summary.ride_id;
     v->bell_seq = S.bell_seq;
+    v->beep_seq = S.beep_seq;
+    int riding = cc_ride_active();
+    v->np_ok = riding && cc_load_np(&S.fit.load, &v->np);
+    v->work_kj = riding ? cc_load_kj(&S.fit.load) : 0;
+    v->score_ok = riding && S.wo_loaded && cc_wo_score(&S.eng, S.eng.view.complete, &v->score);
     trainer_view(now_ms, v);
     v->hr_hist = S.hrh;
     memcpy(v->m_hist, S.mh, sizeof v->m_hist);
@@ -1195,6 +1283,7 @@ void cc_tick(uint32_t now_ms)
     }
     buttons_tick(now_ms);
     cc_alerts_tick(&S.al, now_ms);
+    beeps_tick(now_ms);
     {
         cc_tctl_in_t in;
         trainer_inputs(&in);
