@@ -145,9 +145,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             _routeImport.value = withContext(Dispatchers.IO) {
                 val s = settings.value
                 val provider = elevationProvider(s.elevation, g.http, g.elevationCache)
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use {
-                    importRoute(it, fallbackName, provider, s.thresholds.params())
-                } ?: RouteImport.Invalid("Could not open the file.")
+                runCatching {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+                        importRoute(it, fallbackName, provider, s.thresholds.params())
+                    }
+                }.getOrNull() ?: RouteImport.Invalid("Could not open the file.")
             }
             _busy.value = null
         }

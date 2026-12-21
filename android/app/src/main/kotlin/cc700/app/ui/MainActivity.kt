@@ -72,7 +72,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handle(intent)
+        // Only on a fresh start: a recreated activity (rotation) still holds the same share intent.
+        if (savedInstanceState == null) handle(intent)
         setContent {
             CcTheme {
                 var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -244,8 +245,16 @@ class MainActivity : ComponentActivity() {
                     model.importGpx(uri, uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Route")
                     tabRequest.intValue = 2
                 } else {
-                    model.incomingWorkout.value = contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-                    tabRequest.intValue = 1
+                    // The sender's permission on the URI may be gone by now.
+                    val shared = runCatching {
+                        contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                    }.getOrNull()
+                    if (shared == null) {
+                        model.say("Could not read the shared file.")
+                    } else {
+                        model.incomingWorkout.value = shared
+                        tabRequest.intValue = 1
+                    }
                 }
             }
         }
